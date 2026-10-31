@@ -1,0 +1,202 @@
+"""
+Клавиатуры бота.
+Ответственность недели 1.
+
+Требования:
+- Меню: «Записаться», «Мои записи», «Очередь».
+- Фильтры: тип (наставник/психолог/все), специалист (по умолчанию «все»), время (по умолчанию
+  «все», ближайший месяц).
+- Слоты: список кнопок + «Показать ещё» (пагинация page:N).
+- «Мои записи»: «Отменить», «Записаться ещё раз».
+- «Очередь»: «Выйти из очереди».
+- Подтверждение: «Да»/«Нет».
+- Админ: «Загрузить списки», «Создать слоты», «Отчёты», «Админы».
+- Inline и reply — по месту; callback_data уникальны и парсятся в handler'ах.
+
+Callback_data префиксы:
+- slot:123
+- page:2
+- cancel:45
+- confirm:yes / confirm:no
+- back
+- filters:filter
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+class Callback:
+    """Утилитный класс для генерации callback_data."""
+
+    # Меню
+    MENU_BOOK = "menu:book"
+    MENU_MY_BOOKINGS = "menu:my_bookings"
+    MENU_QUEUE = "menu:queue"
+
+    # Запись / фильтры
+    START_TEST = "action:start_test"
+    SKIP_TEST = "action:skip_test"
+    FILTER_TYPE = "filter:type"
+    FILTER_SPECIALIST = "filter:specialist"
+    FILTER_TIME = "filter:time"
+    FILTER_APPLY = "filter:apply"
+    FILTER_RESET = "filter:reset"
+
+    # Слоты
+    SLOT_SELECT = "slot:select"
+    SLOT_PAGE = "page"
+    SLOT_SHOW_MORE = "slot:show_more"
+
+    # Мои записи
+    MY_BOOKING_CANCEL = "booking:cancel"
+    MY_BOOKING_RETRY = "booking:retry"
+    MY_BOOKINGS_BACK = "menu:back"
+
+    # Очередь
+    QUEUE_LEAVE = "queue:leave"
+    QUEUE_BACK = "menu:back"
+
+    # Подтверждение
+    CONFIRM_YES = "confirm:yes"
+    CONFIRM_NO = "confirm:no"
+    CONFIRM_BACK = "confirm:back"
+
+    # Админ
+    ADMIN_UPLOAD = "admin:upload"
+    ADMIN_CREATE_SLOTS = "admin:create_slots"
+    ADMIN_REPORTS = "admin:reports"
+    ADMIN_USERS = "admin:users"
+    ADMIN_BACK = "menu:back"
+
+
+# ================= ================
+
+
+class Keyboards:
+    """Утилитный экземпляр клавиатур."""
+
+    def main_menu(self, role: str = "student") -> Any:
+        """Главное меню по роли (reply или inline)."""
+        import aiogram.types as at
+
+        if role == "admin":
+            return self._admin_menu()
+        # Студент / специалист — общее базовое меню
+        kb = [[at.KeyboardButton(text="Записаться"), at.KeyboardButton(text="Мои записи"),
+               at.KeyboardButton(text="Очередь")]]
+        return at.ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
+
+    def _admin_menu(self) -> Any:
+        import aiogram.types as at
+
+        return at.InlineKeyboardMarkup(inline_keyboard=[
+            [at.InlineKeyboardButton(text="Загрузить списки", callback_data=Callback.ADMIN_UPLOAD),
+             at.InlineKeyboardButton(text="Создать слоты", callback_data=Callback.ADMIN_CREATE_SLOTS)],
+            [at.InlineKeyboardButton(text="Отчёты", callback_data=Callback.ADMIN_REPORTS),
+             at.InlineKeyboardButton(text="Админы", callback_data=Callback.ADMIN_USERS)],
+        ])
+
+    # ---------------- подтверждение ----------------
+
+    def confirm_keyboard(self) -> Any:
+        """Подтверждение: «Да»/«Нет»."""
+        import aiogram.types as at
+
+        return at.InlineKeyboardMarkup(inline_keyboard=[
+            [at.InlineKeyboardButton(text="Да", callback_data=Callback.CONFIRM_YES),
+             at.InlineKeyboardButton(text="Нет", callback_data=Callback.CONFIRM_NO)],
+        ])
+
+    # ---------------- фильтры ----------------
+
+    def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "next_month") -> Any:
+        """Фильтры: тип / специалист / время / применить / сброс."""
+        import aiogram.types as at
+
+        return at.InlineKeyboardMarkup(inline_keyboard=[
+            [at.InlineKeyboardButton(text="Тип: наставник", callback_data=f"{Callback.FILTER_TYPE}:mentor"),
+             at.InlineKeyboardButton(text="Тип: психолог", callback_data=f"{Callback.FILTER_TYPE}:psychologist")],
+            [at.InlineKeyboardButton(text="Тип: все", callback_data=f"{Callback.FILTER_TYPE}:all"),
+             at.InlineKeyboardButton(text="Специалист: все", callback_data=f"{Callback.FILTER_SPECIALIST}:all")],
+            [at.InlineKeyboardButton(text="Время: весь месяц", callback_data=f"{Callback.FILTER_TIME}:next_month"),
+             at.InlineKeyboardButton(text="Применить", callback_data=Callback.FILTER_APPLY)],
+            [at.InlineKeyboardButton(text="Сбросить", callback_data=Callback.FILTER_RESET)],
+        ])
+
+    # ---------------- слоты ----------------
+
+    def slots_page_keyboard(self, slots: list[dict[str, Any]], page: int, total_pages: int, specialist: str = "all") -> Any:
+        """Список слотов + «Показать ещё» (пагинация)."""
+        import aiogram.types as at
+
+        rows = []
+        for slot in slots:
+            slot_id = slot.get("id", 0)
+            specialist_name = slot.get("specialist", "неизвестно")
+            date = slot.get("date", "")
+            time = slot.get("time", "")
+
+            label = f"{specialist_name} · {date} {time}"
+            rows.append([at.InlineKeyboardButton(text=label, callback_data=f"{Callback.SLOT_SELECT}:{slot_id}")])
+
+        # Пагинация
+        if total_pages > 1:
+            prev_page = max(1, page - 1)
+            next_btn = []
+            if page < total_pages:
+                next_btn = [at.InlineKeyboardButton(text="Показать ещё", callback_data=f"{Callback.SLOT_PAGE}:{page + 1}")]
+            rows.append([at.InlineKeyboardButton(text="Назад", callback_data=f"{Callback.SLOT_PAGE}:{prev_page}")] + next_btn)
+            rows.append([at.InlineKeyboardButton(text="Сбросить фильтры", callback_data=Callback.FILTER_RESET)])
+
+        return at.InlineKeyboardMarkup(inline_keyboard=rows)
+
+    # ---------------- мои записи ----------------
+
+    def my_bookings_keyboard(self, bookings: list[dict[str, Any]]) -> Any:
+        """Список записей с кнопками «Отменить» / «Записаться ещё раз»."""
+        import aiogram.types as at
+
+        rows = []
+        for booking in bookings:
+            booking_id = booking.get("id", 0)
+            specialist = booking.get("specialist", "неизвестно")
+            date = booking.get("date", "")
+            status = booking.get("status", "unknown")
+
+            label = f"{specialist} · {date} · {status}"
+            rows.append([at.InlineKeyboardButton(text=label, callback_data=f"{Callback.MY_BOOKING_RETRY}:{booking_id}")])
+            rows.append([at.InlineKeyboardButton(text="Отменить", callback_data=f"{Callback.MY_BOOKING_CANCEL}:{booking_id}")])
+
+        rows.append([at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BOOK)])
+        return at.InlineKeyboardMarkup(inline_keyboard=rows)
+
+    # ---------------- очередь ----------------
+
+    def queue_keyboard(self) -> Any:
+        """Очередь: «Выйти из очереди» + назад."""
+        import aiogram.types as at
+
+        return at.InlineKeyboardMarkup(inline_keyboard=[
+            [at.InlineKeyboardButton(text="Выйти из очереди", callback_data=Callback.QUEUE_LEAVE)],
+            [at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BOOK)],
+        ])
+
+    # ---------------- админ ----------------
+
+    def admin_keyboard(self) -> Any:
+        """Админ-панель: «Загрузить списки», «Создать слоты», «Отчёты», «Админы»."""
+        import aiogram.types as at
+
+        return at.InlineKeyboardMarkup(inline_keyboard=[
+            [at.InlineKeyboardButton(text="Загрузить списки", callback_data=Callback.ADMIN_UPLOAD),
+             at.InlineKeyboardButton(text="Создать слоты", callback_data=Callback.ADMIN_CREATE_SLOTS)],
+            [at.InlineKeyboardButton(text="Отчёты", callback_data=Callback.ADMIN_REPORTS),
+             at.InlineKeyboardButton(text="Админы", callback_data=Callback.ADMIN_USERS)],
+        ])
+
+
+# ================= ================
+
+keyboards = Keyboards()
