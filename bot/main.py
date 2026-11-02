@@ -24,7 +24,7 @@ def create_adapter():
     return TelegramAdapter(settings.BOT_TOKEN)
 
 
-def create_dispatcher(adapter):
+def create_dispatcher(adapter, deps=None):
     dp = Dispatcher(storage=MemoryStorage(), adapter=adapter)
     middleware = common.ActionMiddleware()
     dp.message.outer_middleware(middleware)
@@ -32,10 +32,53 @@ def create_dispatcher(adapter):
     for module in (common, student, specialist, admin):
         dp.include_router(module.create_router())
     dp.include_router(common.create_fallback_router())
-    scheduler = create_scheduler(settings.BOT_TOKEN)
+    scheduler = create_scheduler(settings.BOT_TOKEN, deps=deps)
     dp.startup.register(scheduler.start)
     dp.shutdown.register(scheduler.stop)
     return dp
+
+
+def _init_services(adapter):
+    """Поднять БД, репозитории и сервисы. Возвращает deps для scheduler."""
+    from db.database import Database
+    from db.repo_users import RepoUsers
+    from db.repo_slots import RepoSlots
+    from db.repo_bookings import RepoBookings
+    from db.repo_waitlist import RepoWaitlist
+    from db.repo_logs import RepoLogs
+    from services.user_service import UserService
+    from services.booking_service import BookingService
+    from services.slot_service import SlotService
+    from services.waitlist_service import WaitlistService
+
+    db = Database(settings.DB_PATH)
+    repo_users = RepoUsers(db)
+    repo_slots = RepoSlots(db)
+    repo_bookings = RepoBookings(db)
+    repo_waitlist = RepoWaitlist(db)
+    repo_logs = RepoLogs(db)
+
+    UserService.init(db)
+    BookingService.init(repo_slots, repo_bookings,
+                        close_before_min=settings.CLOSE_BEFORE_MIN)
+    SlotService.init(repo_slots, repo_bookings)
+    WaitlistService.init(repo_slots, repo_waitlist,
+                         offer_timeout_min=settings.OFFER_TIMEOUT_MIN)
+
+    return {
+        "database": db,
+        "repo_users": repo_users,
+        "repo_slots": repo_slots,
+        "repo_bookings": repo_bookings,
+        "repo_waitlist": repo_waitlist,
+        "repo_logs": repo_logs,
+        "user_service": UserService,
+        "booking_service": BookingService,
+        "slot_service": SlotService,
+        "waitlist_service": WaitlistService,
+        "adapter": adapter,
+        "settings": settings,
+    }
 
 
 async def main() -> int:
@@ -46,7 +89,8 @@ async def main() -> int:
         if isinstance(adapter, CorporateAdapter):
             logger.warning("CorporateAdapter — заглушка Льва; корпоративный запуск ещё не подключён")
             return 1
-        dp = create_dispatcher(adapter)
+        deps = _init_services(adapter)
+        dp = create_dispatcher(adapter, deps=deps)
         await dp.start_polling(adapter.bot, close_bot_session=False)
         return 0
     except Exception:

@@ -2,3 +2,11 @@
 # Generated Python bytecode
 __pycache__/
 *.py[cod]
+.env
+venv/
+*.db
+data/
+uploads/
+run_log.txt
+my_tasks.txt
+project_idea.txt

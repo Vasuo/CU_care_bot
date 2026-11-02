@@ -10,13 +10,50 @@ from aiogram.types import CallbackQuery, Message
 from messenger.keyboards import keyboards
 from services.user_service import UserService
 
+from services.results import Codes
+from core.models import Role
+
 logger = logging.getLogger("cunitar.handlers")
 
 
-async def guard(user_id: int) -> bool:
-    """ЗАГЛУШКА Васко: проверка через временный UserService, без БД."""
+# Матрица «действие → роли» (паспорт, раздел 8, 13 действий)
+ACTION_ROLES: dict[str, set[str]] = {
+    "book": {"student"},
+    "cancel": {"student"},
+    "my_bookings": {"student"},
+    "queue_join": {"student"},
+    "queue_leave": {"student"},
+    "test_start": {"student"},
+    "test_skip": {"student"},
+
+    "slot_create": {"specialist", "admin"},
+    "slot_edit": {"specialist", "admin"},
+    "slot_delete": {"specialist", "admin"},
+    "slot_close": {"specialist", "admin"},
+    "specialist_bookings": {"specialist"},
+
+    "view_all_bookings": {"admin"},
+    "bulk_create": {"admin"},
+    "upload_lists": {"admin"},
+    "admins": {"admin"},
+    "reports": {"admin"},
+}
+
+
+async def guard(user_id: int, action: str | None = None) -> bool:
+    """Проверка доступа. Без action — только активность. С action — ещё и роль.
+
+    Сигнатура совместима со старой (один аргумент), middleware продолжает работать.
+    """
     user = UserService.get_by_messenger_id(user_id)
-    return bool(user and user.get("is_active"))
+    if not user or not user.get("is_active"):
+        return False
+    if action is None:
+        return True
+    allowed = ACTION_ROLES.get(action)
+    if allowed is None:
+        return False
+    return user.get("role") in allowed
 
 
 async def show_menu(event, state, text="Выберите действие:"):

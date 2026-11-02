@@ -1,37 +1,44 @@
-"""
-Сервис работы с пользователями.
-Ответственность: Васко.
+"""UserService поверх RepoUsers. Ответственность: Васко.
 
-TODO (Васко): заменить на реальные запросы к БД.
-Интерфейс: UserService.get_by_messenger_id(messenger_id) -> Optional[dict]
+Сигнатура get_by_messenger_id — НЕ меняется (тесты Вовы патчат её).
 """
-
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
+
+from db.database import Database
+from db.repo_users import RepoUsers
+from services.settings import settings
 
 
 class UserService:
-    """Заглушка UserService (Васко)."""
+    _db: Database | None = None
+    _repo: RepoUsers | None = None
 
-    @staticmethod
-    def get_by_messenger_id(messenger_id: int) -> Optional[dict[str, Any]]:
-        """
-        Получить пользователя по messenger_id.
-        Возвращает dict с полями: id, messenger_id, role (student/specialist/admin), is_active.
-        """
-        # TODO (Васко): real DB query
-        from .settings import ALLOWED_MESSENGER_IDS
-        if messenger_id not in ALLOWED_MESSENGER_IDS:
-            return None
-        return {
-            "id": messenger_id,
-            "messenger_id": messenger_id,
-            "role": "student",
-            "is_active": True,
-        }
+    @classmethod
+    def init(cls, db: Database) -> None:
+        cls._db = db
+        cls._repo = RepoUsers(db)
 
-    @staticmethod
-    def get_role(messenger_id: int) -> Optional[str]:
-        user = UserService.get_by_messenger_id(messenger_id)
+    @classmethod
+    def _ensure(cls) -> RepoUsers:
+        if cls._repo is None:
+            cls.init(Database(settings.DB_PATH))
+        return cls._repo  # type: ignore[return-value]
+
+    @classmethod
+    def get_by_messenger_id(cls, messenger_id: int) -> dict[str, Any] | None:
+        return cls._ensure().get_by_messenger_id(messenger_id)
+
+    @classmethod
+    def get_by_id(cls, user_id: int) -> dict[str, Any] | None:
+        return cls._ensure().get(user_id)
+
+    @classmethod
+    def get_role(cls, messenger_id: int) -> str | None:
+        user = cls.get_by_messenger_id(messenger_id)
         return user["role"] if user else None
+
+    @classmethod
+    def is_active(cls, user_id: int) -> bool:
+        return cls._ensure().is_active(user_id)

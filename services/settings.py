@@ -1,38 +1,92 @@
-"""Конфигурация проекта.
-Здесь хранятся все настройки: BOT_TOKEN, MESSENGER, LOG_LEVEL, DB.
-Ответственность: Васко.
+"""Конфигурация проекта. Читается из env. Ответственность: Васко."""
+from __future__ import annotations
 
-TODO (Васко): заменить заглушки на реальные значения из config.
-"""
-
+import os
+import sys
+from dataclasses import dataclass
 from enum import Enum
+
 
 class MESSENGER_TYPE(str, Enum):
     TELEGRAM = "telegram"
     CORPORATE = "corporate"
 
 
-# ================================
-# Васко: конфиг
-# ================================
-# TODO (Васко): вынести в отдельный config / .env, заменить заглушки
-BOT_TOKEN = "0000000000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"  # заменить на реальный токен
-MESSENGER = MESSENGER_TYPE.TELEGRAM  # telegram | corporate
-LOG_LEVEL = "INFO"  # DEBUG | INFO | WARNING | ERROR
+def _require(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        print(f"[config] Не задана обязательная переменная {name}", file=sys.stderr)
+        raise SystemExit(1)
+    return value
 
-# Тест-пользователи / доступ (реализует Васко)
-ALLOWED_MESSENGER_IDS = {123456789}  # test user id
 
-# База данных (реализует Васко)
-DATABASE_URL = "sqlite:///./cunitar.db"
+def _parse_int_list(name: str) -> list[int]:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return []
+    try:
+        return [int(x.strip()) for x in raw.split(",") if x.strip()]
+    except ValueError:
+        print(f"[config] {name} должен быть списком int через запятую", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def _parse_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, str(default)).strip()
+    try:
+        return int(raw)
+    except ValueError:
+        print(f"[config] {name} должен быть int", file=sys.stderr)
+        raise SystemExit(1)
+
+
+@dataclass(frozen=True)
+class Settings:
+    BOT_TOKEN: str
+    DB_PATH: str
+    TZ: str
+    ADMIN_SEED_IDS: list[int]
+    OFFER_TIMEOUT_MIN: int
+    REMIND_HOUR: int
+    CLOSE_BEFORE_MIN: int
+    LOG_LEVEL: str
+    MESSENGER: MESSENGER_TYPE
+
+    @property
+    def DATABASE_URL(self) -> str:
+        return f"sqlite:///{self.DB_PATH}"
+
+
+def _build() -> Settings:
+    messenger_raw = os.environ.get("MESSENGER", "telegram").strip().lower()
+    try:
+        messenger = MESSENGER_TYPE(messenger_raw)
+    except ValueError:
+        print(f"[config] MESSENGER={messenger_raw!r} не поддерживается", file=sys.stderr)
+        raise SystemExit(1)
+
+    return Settings(
+        BOT_TOKEN=_require("BOT_TOKEN"),
+        DB_PATH=_require("DB_PATH"),
+        TZ=os.environ.get("TZ", "Europe/Moscow").strip(),
+        ADMIN_SEED_IDS=_parse_int_list("ADMIN_SEED_IDS"),
+        OFFER_TIMEOUT_MIN=_parse_int("OFFER_TIMEOUT_MIN", 30),
+        REMIND_HOUR=_parse_int("REMIND_HOUR", 10),
+        CLOSE_BEFORE_MIN=_parse_int("CLOSE_BEFORE_MIN", 60),
+        LOG_LEVEL=os.environ.get("LOG_LEVEL", "INFO").upper(),
+        MESSENGER=messenger,
+    )
+
+
+settings = _build()
+
+# Совместимость со старыми импортами (bot/main.py, utils/logging.py, services/__init__.py)
+BOT_TOKEN = settings.BOT_TOKEN
+MESSENGER = settings.MESSENGER
+LOG_LEVEL = settings.LOG_LEVEL
+DATABASE_URL = settings.DATABASE_URL
 
 
 def log_level_to_int(level: str) -> int:
-    """Преобразовать строку уровня в константу logging."""
-    mapping = {
-        "DEBUG": 10,
-        "INFO": 20,
-        "WARNING": 30,
-        "ERROR": 40,
-    }
+    mapping = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}
     return mapping.get(level.upper(), 20)

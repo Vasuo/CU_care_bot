@@ -1,3 +1,1 @@
-"""Конфигурация проекта."""
-
-from .settings import MESSENGER_TYPE, BOT_TOKEN, LOG_LEVEL, DATABASE_URL
+"""Пакет сервисов. Намеренно пустой: не тянет settings при импорте подмодулей."""

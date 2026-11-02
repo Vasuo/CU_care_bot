@@ -1,0 +1,93 @@
+"""SlotService. Ответственность: Кирилл (create/edit/delete/bulk_create),
+close — Васко (каскад + notify callback). Каркас минимальный.
+
+Не импортирует messenger/handlers. Уведомление передаётся через notify: Callable.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Callable, Optional
+
+from db.repo_bookings import RepoBookings
+from db.repo_slots import RepoSlots
+from services.results import Codes, Result
+
+
+class SlotService:
+    _repo_slots: Optional[RepoSlots] = None
+    _repo_bookings: Optional[RepoBookings] = None
+
+    @classmethod
+    def init(cls, repo_slots: RepoSlots, repo_bookings: RepoBookings) -> None:
+        cls._repo_slots = repo_slots
+        cls._repo_bookings = repo_bookings
+
+    @classmethod
+    def _ensure(cls) -> tuple[RepoSlots, RepoBookings]:
+        if cls._repo_slots is None or cls._repo_bookings is None:
+            raise RuntimeError("SlotService.init(...) не вызван")
+        return cls._repo_slots, cls._repo_bookings
+
+    # ---------------- Кирилл: create/edit/delete/bulk_create ----------------
+
+    @classmethod
+    def create(cls, specialist_id: int, start_at: datetime, end_at: datetime,
+               created_by: int | None = None) -> Result:
+        repo_slots, _ = cls._ensure()
+        try:
+            slot_id = repo_slots.create(
+                specialist_id=specialist_id,
+                start_at=start_at.isoformat(),
+                end_at=end_at.isoformat(),
+                status="free",
+                created_by=created_by,
+            )
+        except Exception:
+            return Result(Codes.INVALID, {})
+        return Result(Codes.OK, {"slot_id": slot_id})
+
+    @classmethod
+    def list_free(cls, **filters: Any) -> list[dict[str, Any]]:
+        repo_slots, _ = cls._ensure()
+        return repo_slots.list_free(**filters)
+
+    # ---------------- Васко: close с каскадом + notify ----------------
+
+    @classmethod
+    def close(cls, slot_id: int, notify: Callable[[int, str], Any] | None = None) -> Result:
+        """Закрыть слот: каскадно отменить активные брони, уведомить затронутых
+        и очередь со статусом 'offered'. notify(student_id, text) — после смены статуса.
+        """
+        repo_slots, repo_bookings = cls._ensure()
+
+        # 1) каскад: отменить активные брони
+        touched: list[int] = []
+        for b in repo_bookings.list_active_by_slot(slot_id):
+            if repo_bookings.update_status(b["id"], "cancelled"):
+                touched.append(int(b["student_id"]))
+
+        # 2) закрыть слот
+        if not repo_slots.close(slot_id):
+            return Result(Codes.NOT_FOUND, {"slot_id": slot_id})
+
+        # 3) уведомить отменённых студентов
+        if notify is not None:
+            for sid in touched:
+                try:
+                    notify(sid, "Ваша запись отменена: слот закрыт специалистом.")
+                except Exception:
+                    pass
+
+        # 4) уведомить очередь: только тех, кому уже был предложен слот (offered)
+        if notify is not None:
+            from services.waitlist_service import WaitlistService  # ленивый импорт
+            try:
+                WaitlistService.notify_segment(
+                    slot_id, notify,
+                    text="Слот закрыт специалистом. Предложение отменено.",
+                )
+            except RuntimeError:
+                # WaitlistService не инициализирован — не блокируем close
+                pass
+
+        return Result(Codes.OK, {"slot_id": slot_id, "touched": touched})
