@@ -1,77 +1,60 @@
-"""
-Student handlers (Владимир — мои задачи).
-Неделя 2, пока ЗАГЛУШКИ — легко заменяются на реальную реализацию.
-
-Заглушки:
-  2.1. «Записаться» — тест -> фильтры -> слоты -> выбор -> book -> render
-  2.2. «Мои записи» — список, отмена, повторная отправка (notified=false)
-  2.3. «Очередь» — позиция, выход
-
-Все ответы через render().
-"""
-
-from __future__ import annotations
-
-import asyncio
-
-import aiogram
-from aiogram.fsm.context import FSMContext
+"""Каркас недели 1. Бизнес-сценарии недели 2 Вовы пока заглушки."""
+from aiogram import F, Router
 from aiogram.types import CallbackQuery, Message
-from aiogram.filters import StateFilter
-
-from ..messenger.keyboards import Callback, keyboards
-from ..services.results import Codes, render
+from handlers.states import student
+from messenger.keyboards import keyboards
 
 
-# ================= ================
+def create_router():
+    router = Router(name="student")
 
-@router.message(StateFilter("student:test"), handler="test_handler")
-async def student_test(message: Message, state: FSMState) -> bool:
-    """START: запись -> тест -> фильтры."""
-    await message.answer("ЗАГЛУШКА (неделя 2, Владимир): сценарий записи")
-    await state.set_state("student:filters")
-    return True
+    @router.message(F.text == "Записаться")
+    @router.callback_query(F.data.in_({"menu:book", "action:start_test"}))
+    async def book(event, state):
+        if await state.get_state():
+            if isinstance(event, CallbackQuery):
+                await event.answer("Сценарий уже открыт")
+            return
+        await state.set_state(student.test)
+        target = event.message if isinstance(event, CallbackQuery) else event
+        if isinstance(event, CallbackQuery):
+            await event.answer()
+        await target.answer("ЗАГЛУШКА недели 2: тест. Можно пропустить.",
+                            reply_markup=keyboards.skip_test_keyboard())
 
+    @router.callback_query(student.test, F.data == "action:skip_test")
+    async def skip(callback: CallbackQuery, state):
+        await state.set_state(student.filters)
+        await callback.answer()
+        await callback.message.answer("Фильтры", reply_markup=keyboards.filters_keyboard())
 
-@router.callback(Callback.START_TEST, handler="start_test")
-async def start_test(callback: CallbackQuery, state: FSMState) -> None:
-    """«Записаться» -> TestService.start (Васко)."""
-    await callback.answer("ЗАГЛУШКА: TestService.start (Васко)")
-    await callback.message.answer("ЗАГЛУШКА: тест/фильтры (неделя 2)")
+    @router.message(F.text.in_({"Мои записи", "Очередь"}))
+    @router.callback_query(F.data.in_({"menu:my_bookings", "menu:queue"}))
+    async def list_stub(event, state):
+        await state.clear()
+        if isinstance(event, CallbackQuery):
+            await event.answer("ЗАГЛУШКА недели 2: список")
+        else:
+            await event.answer("ЗАГЛУШКА недели 2: список")
 
+    @router.callback_query(student.filters, F.data.startswith("filter:"))
+    async def filters(callback: CallbackQuery, state):
+        parts = callback.data.split(":")
+        if parts == ["filter", "reset"]:
+            await state.set_data({})
+        elif len(parts) == 3 and parts[1] in {"type", "specialist", "time"}:
+            await state.update_data({parts[1]: parts[2]})
+        elif parts == ["filter", "apply"]:
+            await state.clear()
+            await callback.answer("ЗАГЛУШКА недели 2: SlotService.list_free (Васко)")
+            return
+        await callback.answer()
 
-# ================= ================
+    @router.callback_query(F.data.regexp(r"^(slot:select|page|booking:cancel|booking:retry):[0-9]+$"))
+    @router.callback_query(F.data == "queue:leave")
+    async def action_stub(callback: CallbackQuery, state):
+        # Реальные операции и проверка статуса появятся на неделе 2.
+        await state.clear()
+        await callback.answer("ЗАГЛУШКА недели 2: действие не выполняется")
 
-@router.callback(Callback.FILTER_APPLY, handler="apply_filters")
-async def apply_filters(callback: CallbackQuery, state: FSMState) -> None:
-    """Применить фильтры -> SlotService.list_free (неделя 2)."""
-    await callback.answer("ЗАГЛУШКА: filters (неделя 2, Владимир)")
-
-
-# ================= ================
-
-@router.callback(Callback.SLOT_SELECT + ":", handler="select_slot")
-async def select_slot(callback: CallbackQuery) -> None:
-    """Выбор слота -> BookingService.book (неделя 2)."""
-    await callback.answer("ЗАГЛУШКА: select slot (неделя 2)")
-
-
-# ================= ================
-
-@router.callback(Callback.MENU_MY_BOOKINGS, handler="my_bookings")
-async def my_bookings(callback: CallbackQuery) -> None:
-    """«Мои записи» (неделя 2, Владимир)."""
-    await callback.answer("ЗАГЛУШКА: my bookings (неделя 2)")
-
-
-# ================= ================
-
-@router.callback(Callback.QUEUE_LEAVE, handler="queue_leave")
-async def queue_leave(callback: CallbackQuery) -> None:
-    """«Выйти из очереди» -> WaitlistService.leave (неделя 2)."""
-    await callback.answer("ЗАГЛУШКА: queue leave (неделя 2)")
-
-
-# ================= ================
-
-# TODO (Владимир): реализовать все handlers недели 2 здесь.
+    return router

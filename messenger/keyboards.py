@@ -31,6 +31,7 @@ class Callback:
     """Утилитный класс для генерации callback_data."""
 
     # Меню
+    MENU_BACK = "menu:back"
     MENU_BOOK = "menu:book"
     MENU_MY_BOOKINGS = "menu:my_bookings"
     MENU_QUEUE = "menu:queue"
@@ -83,7 +84,10 @@ class Keyboards:
 
         if role == "admin":
             return self._admin_menu()
-        # Студент / специалист — общее базовое меню
+        if role == "specialist":
+            return at.ReplyKeyboardMarkup(
+                keyboard=[[at.KeyboardButton(text="Мои слоты")]], resize_keyboard=True)
+        # Меню студента
         kb = [[at.KeyboardButton(text="Записаться"), at.KeyboardButton(text="Мои записи"),
                at.KeyboardButton(text="Очередь")]]
         return at.ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)
@@ -100,18 +104,23 @@ class Keyboards:
 
     # ---------------- подтверждение ----------------
 
-    def confirm_keyboard(self) -> Any:
+    def confirm_keyboard(self, token: str | None = None) -> Any:
         """Подтверждение: «Да»/«Нет»."""
         import aiogram.types as at
 
         return at.InlineKeyboardMarkup(inline_keyboard=[
-            [at.InlineKeyboardButton(text="Да", callback_data=Callback.CONFIRM_YES),
-             at.InlineKeyboardButton(text="Нет", callback_data=Callback.CONFIRM_NO)],
+            [at.InlineKeyboardButton(text="Да", callback_data=f"confirm:{token}:yes" if token else Callback.CONFIRM_YES),
+             at.InlineKeyboardButton(text="Нет", callback_data=f"confirm:{token}:no" if token else Callback.CONFIRM_NO)],
         ])
+
+    def skip_test_keyboard(self) -> Any:
+        import aiogram.types as at
+        return at.InlineKeyboardMarkup(inline_keyboard=[[
+            at.InlineKeyboardButton(text="Пропустить", callback_data=Callback.SKIP_TEST)]])
 
     # ---------------- фильтры ----------------
 
-    def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "next_month") -> Any:
+    def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "all") -> Any:
         """Фильтры: тип / специалист / время / применить / сброс."""
         import aiogram.types as at
 
@@ -119,8 +128,9 @@ class Keyboards:
             [at.InlineKeyboardButton(text="Тип: наставник", callback_data=f"{Callback.FILTER_TYPE}:mentor"),
              at.InlineKeyboardButton(text="Тип: психолог", callback_data=f"{Callback.FILTER_TYPE}:psychologist")],
             [at.InlineKeyboardButton(text="Тип: все", callback_data=f"{Callback.FILTER_TYPE}:all"),
-             at.InlineKeyboardButton(text="Специалист: все", callback_data=f"{Callback.FILTER_SPECIALIST}:all")],
-            [at.InlineKeyboardButton(text="Время: весь месяц", callback_data=f"{Callback.FILTER_TIME}:next_month"),
+             at.InlineKeyboardButton(text=f"Специалист: {specialist_filter}", callback_data=f"{Callback.FILTER_SPECIALIST}:all")],
+            [at.InlineKeyboardButton(text=f"Время: {time_filter}", callback_data=f"{Callback.FILTER_TIME}:all")],
+            [at.InlineKeyboardButton(text="Ближайший месяц", callback_data=f"{Callback.FILTER_TIME}:next_month"),
              at.InlineKeyboardButton(text="Применить", callback_data=Callback.FILTER_APPLY)],
             [at.InlineKeyboardButton(text="Сбросить", callback_data=Callback.FILTER_RESET)],
         ])
@@ -166,10 +176,10 @@ class Keyboards:
             status = booking.get("status", "unknown")
 
             label = f"{specialist} · {date} · {status}"
-            rows.append([at.InlineKeyboardButton(text=label, callback_data=f"{Callback.MY_BOOKING_RETRY}:{booking_id}")])
+            rows.append([at.InlineKeyboardButton(text=f"Записаться ещё раз: {label}", callback_data=f"{Callback.MY_BOOKING_RETRY}:{booking_id}")])
             rows.append([at.InlineKeyboardButton(text="Отменить", callback_data=f"{Callback.MY_BOOKING_CANCEL}:{booking_id}")])
 
-        rows.append([at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BOOK)])
+        rows.append([at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)])
         return at.InlineKeyboardMarkup(inline_keyboard=rows)
 
     # ---------------- очередь ----------------
@@ -180,7 +190,7 @@ class Keyboards:
 
         return at.InlineKeyboardMarkup(inline_keyboard=[
             [at.InlineKeyboardButton(text="Выйти из очереди", callback_data=Callback.QUEUE_LEAVE)],
-            [at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BOOK)],
+            [at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)],
         ])
 
     # ---------------- админ ----------------

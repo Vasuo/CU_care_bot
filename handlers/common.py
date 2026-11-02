@@ -1,86 +1,100 @@
-"""
-Общие handlers: guard (Васко) + /start -> проверка -> меню.
-
-Здесь же — FSM + сценарий восстановления после рестарта (неделя 1).
-"""
-
-from __future__ import annotations
-
+"""Вход, меню, общая проверка доступа и восстановление сессии."""
+import asyncio
 import logging
+from collections import defaultdict
 
-import aiogram
-from aiogram.filters import StateFilter
-from aiogram.fsm.context import FSMContext
+from aiogram import BaseMiddleware, F, Router
+from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
-from ..messenger.adapters import MessengerAdapter
-from ..messenger.keyboards import Callback, keyboards
-from ..services import UserService
-from ..services.results import Codes, render
+from messenger.keyboards import keyboards
+from services.user_service import UserService
 
 logger = logging.getLogger("cunitar.handlers")
 
 
-# ================= Guard (Васко) =================
-
 async def guard(user_id: int) -> bool:
-    """
-    Guard (Васко): проверять доступ каждого действия, включая callback'ы.
-    Возвращает True — доступ разрешён, False — запрещено.
-    TODO (Васко): заменить на реальную проверку из БД.
-    """
+    """ЗАГЛУШКА Васко: проверка через временный UserService, без БД."""
     user = UserService.get_by_messenger_id(user_id)
     return bool(user and user.get("is_active"))
 
 
-# ================= ================
-
-@router.message(lambda m: m.text == "/start", handler="start")
-async def start_handler(message: Message, state: FSMContext, adapter: MessengerAdapter) -> None:
-    """
-    /start -> UserService.get_by_messenger_id -> меню по роли.
-    Если нет/неактивен -> «доступ закрыт».
-    """
-    user = UserService.get_by_messenger_id(message.from_user.id)
-
-    if not user or not user.get("is_active"):
-        await message.answer("доступ закрыт")
-        return
-
-    role = user.get("role", "student")
-    text = f"Привет, {message.from_user.first_name}! Ваша роль: {role}.\nВыберите действие:"
-    await message.answer(text, reply_markup=keyboards.main_menu(role))
-
-
-# ================= ================
-
-@router.callback(lambda c: c.data == Callback.MENU_MY_BOOKINGS, handler="my_bookings")
-async def my_bookings_handler(callback: CallbackQuery, state: FSMState, adapter: MessengerAdapter) -> None:
-    """«Мои записи» — пока заглушка (неделя 2)."""
-    if not await guard(callback.from_user.id):
-        await callback.answer("доступ закрыт", show_alert=True)
-        return
-    await callback.answer("ЗАГЛУШКА: мои записи (неделя 2, Владимир)")
-
-
-@router.callback(lambda c: c.data == Callback.MENU_QUEUE, handler="queue_handler")
-async def queue_handler(callback: CallbackQuery, state: FSMState, adapter: MessengerAdapter) -> None:
-    """«Очередь» — пока заглушка (неделя 2)."""
-    if not await guard(callback.from_user.id):
-        await callback.answer("доступ закрыт", show_alert=True)
-        return
-    await callback.answer("ЗАГЛУШКА: очередь (неделя 2, Владимир)")
-
-
-# ================= FSM: восстановление после рестарта =================
-
-@router.callback(lambda c: c.data.startswith(Callback.MENU_BACK))
-@router.callback(lambda c: c.data.startswith(Callback.CONFIRM_BACK))
-async def back_to_menu(callback: CallbackQuery, state: FSMContext) -> None:
-    """Возврат в меню / отмена действия."""
-    await callback.answer("возврат в меню")
-    await callback.message.answer("В главном меню", reply_markup=keyboards.main_menu("student"))
+async def show_menu(event, state, text="Выберите действие:"):
     await state.clear()
+    user = UserService.get_by_messenger_id(event.from_user.id)
+    if not user or not user.get("is_active"):
+        if isinstance(event, CallbackQuery):
+            await event.answer("доступ закрыт", show_alert=True)
+        else:
+            await event.answer("доступ закрыт")
+        return
+    target = event.message if isinstance(event, CallbackQuery) else event
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+    if target:
+        await target.answer(text, reply_markup=keyboards.main_menu(user["role"]))
 
 
-# TODO (Владимир): добавить обработчики confirm:yes / confirm:no (ask_confirm) на неделе 2.
+class ActionMiddleware(BaseMiddleware):
+    """Guard для всех событий; сериализация действий пользователя и сброс после рестарта."""
+    def __init__(self):
+        self.sessions = set()
+        self.locks = defaultdict(asyncio.Lock)
+
+    async def __call__(self, handler, event, data):
+        try:
+            if not await guard(event.from_user.id):
+                if isinstance(event, CallbackQuery):
+                    await event.answer("доступ закрыт", show_alert=True)
+                else:
+                    await event.answer("доступ закрыт")
+                return
+            adapter = data["adapter"]
+            # Подтверждение обрабатываем до блокировки: ask_confirm ждёт этот callback.
+            if isinstance(event, CallbackQuery) and (event.data or "").startswith("confirm:") and event.data != "confirm:back":
+                resolved = adapter.resolve_confirm(event)
+                await event.answer("Ответ принят" if resolved else "Подтверждение устарело")
+                return
+            user_id = event.from_user.id
+            async with self.locks[user_id]:
+                state = data["state"]
+                command = (next(iter((event.text or "").split(maxsplit=1)), "").split("@")[0]
+                           if isinstance(event, Message) else "")
+                if user_id not in self.sessions:
+                    self.sessions.add(user_id)
+                    if command not in ("/start", "/menu") and not await state.get_state():
+                        await show_menu(event, state, "сессия прервана, начните заново")
+                        return
+                return await handler(event, data)
+        except Exception:
+            logger.exception("handler failed: user=%s", event.from_user.id)
+            # Ошибка одного update не завершает polling.
+            return None
+
+
+def create_router():
+    router = Router(name="common")
+
+    @router.message(Command("start", "menu"))
+    async def start(message: Message, state):
+        await show_menu(message, state)
+
+    @router.callback_query(F.data.in_({"menu:back", "confirm:back"}))
+    async def back(callback: CallbackQuery, state):
+        await show_menu(callback, state)
+
+    return router
+
+
+def create_fallback_router():
+    router = Router(name="fallback")
+
+    @router.message()
+    async def fallback_message(message: Message, state):
+        await show_menu(message, state, "сессия прервана, начните заново")
+
+    @router.callback_query()
+    async def fallback_callback(callback: CallbackQuery, state):
+        await show_menu(callback, state, "сессия прервана, начните заново")
+
+    return router

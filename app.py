@@ -1,13 +1,7 @@
-"""Точка входа CLI — запускает main.py из корневой папки."""
-
+"""Запуск из корня проекта: python app.py."""
 import asyncio
 import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 from bot.main import main
 
 if __name__ == "__main__":
-    result = asyncio.run(main())
-    sys.exit(result)
+    sys.exit(asyncio.run(main()))
