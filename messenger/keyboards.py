@@ -120,11 +120,18 @@ class Keyboards:
 
     # ---------------- фильтры ----------------
 
-    def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "all") -> Any:
+    def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "all", specialists=None) -> Any:
         """Фильтры: тип / специалист / время / применить / сброс."""
         import aiogram.types as at
 
-        return at.InlineKeyboardMarkup(inline_keyboard=[
+        rows = []
+        seen = set()
+        for row in specialists or []:
+            sid = row.get("specialist_id")
+            if sid is not None and sid not in seen:
+                seen.add(sid)
+                rows.append([at.InlineKeyboardButton(text=str(row.get("specialist", sid)), callback_data=f"filter:specialist:{sid}")])
+        return at.InlineKeyboardMarkup(inline_keyboard=rows + [
             [at.InlineKeyboardButton(text="Тип: наставник", callback_data=f"{Callback.FILTER_TYPE}:mentor"),
              at.InlineKeyboardButton(text="Тип: психолог", callback_data=f"{Callback.FILTER_TYPE}:psychologist")],
             [at.InlineKeyboardButton(text="Тип: все", callback_data=f"{Callback.FILTER_TYPE}:all"),
@@ -192,6 +199,21 @@ class Keyboards:
             [at.InlineKeyboardButton(text="Выйти из очереди", callback_data=Callback.QUEUE_LEAVE)],
             [at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)],
         ])
+
+    def comment_keyboard(self):
+        return self._buttons([("Без комментария", "comment:skip")])
+
+    def queue_join_keyboard(self, rows):
+        return self._buttons([("Встать в очередь: " + str(r["id"]), f"queue:join:{r['id']}") for r in rows])
+
+    def queue_entries_keyboard(self, rows):
+        return self._buttons([("Выйти из очереди: " + str(r["slot_id"]), f"queue:leave:{r['slot_id']}") for r in rows])
+
+    def _buttons(self, buttons):
+        import aiogram.types as at
+        return at.InlineKeyboardMarkup(inline_keyboard=[
+            [at.InlineKeyboardButton(text=text, callback_data=data)] for text, data in
+            buttons + [("В главное меню", Callback.MENU_BACK)]])
 
     # ---------------- админ ----------------
 
