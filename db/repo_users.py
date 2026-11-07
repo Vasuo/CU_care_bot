@@ -1,34 +1,42 @@
-"""Репозиторий пользователей. Ответственность: Васко.
+"""Репозиторий пользователей. Совместим с main и версией Ивана.
 
-messenger_id в БД TEXT, наружу int.
+- `RepoUsers(db)` — принимает Database или db_path.
+- Возвращает dict с `messenger_id: int`, `active: bool`, `is_active: bool` (как ждёт main).
+- Дополнительно: `create`, `update_active`, `list_by_role` (для seed_admin).
 """
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
-from db.database import Database
+from db.database import get_connection
 
 
 class RepoUsers:
-    def __init__(self, db: Database):
-        self.db = db
+    def __init__(self, db: Any):
+        self.db_path: str | None = None if isinstance(db, sqlite3.Connection) else getattr(db, "db_path", db)
+
+    # --- методы main ---
 
     def get(self, user_id: int) -> dict[str, Any] | None:
-        row = self.db.fetchone("SELECT * FROM users WHERE id = ?", (user_id,))
-        return self._decode(row)
+        with get_connection(self.db_path) as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._decode(row)
 
     def get_by_messenger_id(self, messenger_id: int) -> dict[str, Any] | None:
-        row = self.db.fetchone(
-            "SELECT * FROM users WHERE messenger_id = ?", (str(messenger_id),)
-        )
-        return self._decode(row)
+        with get_connection(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE messenger_id = ?", (str(messenger_id),)
+            ).fetchone()
+            return self._decode(row)
 
     def is_active(self, user_id: int) -> bool:
-        row = self.db.fetchone("SELECT active FROM users WHERE id = ?", (user_id,))
-        return bool(row and row["active"])
+        with get_connection(self.db_path) as conn:
+            row = conn.execute("SELECT active FROM users WHERE id = ?", (user_id,)).fetchone()
+            return bool(row and row["active"])
 
     @staticmethod
-    def _decode(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    def _decode(row: Any) -> dict[str, Any] | None:
         if row is None:
             return None
         row = dict(row)
@@ -36,3 +44,46 @@ class RepoUsers:
         row["active"] = bool(row["active"])
         row["is_active"] = row["active"]  # совместимость с handler'ами Вовы
         return row
+
+    # --- методы Ивана (для seed_admin) ---
+
+    def get_by_id(self, user_id: int) -> dict[str, Any] | None:
+        return self.get(user_id)
+
+    def create(
+        self,
+        messenger_id: str | int,
+        role: str,
+        full_name: str,
+        course: int | str | None = None,
+        stream: str | None = None,
+        active: bool = True,
+    ) -> int:
+        with get_connection(self.db_path) as conn:
+            cur = conn.execute(
+                "INSERT INTO users(messenger_id, role, full_name, course, stream, active) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (str(messenger_id), role, full_name, course, stream, int(active)),
+            )
+            return int(cur.lastrowid)
+
+    def update_active(self, user_id: int, active: bool) -> bool:
+        with get_connection(self.db_path) as conn:
+            cur = conn.execute(
+                "UPDATE users SET active = ?, "
+                "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                (int(bool(active)), user_id),
+            )
+            return cur.rowcount == 1
+
+    def list_by_role(self, role: str, active_only: bool = False) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM users WHERE role = ?"
+        params: list[Any] = [role]
+        if active_only:
+            sql += " AND active = 1"
+        sql += " ORDER BY full_name, id"
+        with get_connection(self.db_path) as conn:
+            return [self._decode(r) for r in conn.execute(sql, params).fetchall()]
+
+
+UserRepository = RepoUsers

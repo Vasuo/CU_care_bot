@@ -40,16 +40,25 @@ def create_dispatcher(adapter, deps=None, student_ports=None):
 
 def _init_services(adapter):
     """Поднять БД, репозитории и сервисы. Возвращает deps для scheduler."""
-    from db.database import Database
+    from db.database import Database, init_db
     from db.repo_users import RepoUsers
     from db.repo_slots import RepoSlots
     from db.repo_bookings import RepoBookings
     from db.repo_waitlist import RepoWaitlist
     from db.repo_logs import RepoLogs
+    from db.seed_admin import seed_admins
     from services.user_service import UserService
     from services.booking_service import BookingService
     from services.slot_service import SlotService
     from services.waitlist_service import WaitlistService
+
+    # 1) инициализация схемы + индексов (идемпотентно)
+    init_db(settings.DB_PATH)
+    # 2) сид админов из ADMIN_SEED_IDS (идемпотентно)
+    try:
+        seed_admins(db_path=settings.DB_PATH)
+    except Exception:
+        logger.exception("seed_admins failed")
 
     db = Database(settings.DB_PATH)
     repo_users = RepoUsers(db)

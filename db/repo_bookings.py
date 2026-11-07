@@ -1,35 +1,102 @@
-"""Репозиторий броней. Реализация: Иван. Сигнатуры в CONTRACT.md."""
+"""Работа с записями студентов на слоты."""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
-from db.database import Database
+from db.database import get_connection
 
 
 class RepoBookings:
-    def __init__(self, db: Database):
-        self.db = db
+    """Репозиторий броней. Принимает Database (main) или db_path (Иван)."""
+
+    def __init__(self, db: Any):
+        self.db_path: str | None = None if isinstance(db, sqlite3.Connection) else getattr(db, "db_path", db)
 
     def insert(self, **kw: Any) -> int:
-        raise NotImplementedError("Иван: см. CONTRACT.md")
+        if not kw:
+            raise ValueError("Не переданы поля записи")
+        allowed = {"slot_id", "student_id", "status", "comment", "notified", "reminded_at"}
+        unknown = set(kw) - allowed
+        if unknown:
+            raise ValueError(f"Неизвестные поля: {', '.join(sorted(unknown))}")
+        columns = list(kw)
+        with get_connection(self.db_path) as conn:
+            cur = conn.execute(
+                f"INSERT INTO bookings ({', '.join(columns)}) "
+                f"VALUES ({', '.join('?' for _ in columns)})",
+                [kw[k] for k in columns],
+            )
+            return int(cur.lastrowid)
 
-    def get_active_by_student(self, student_id: int, slot_id: int) -> dict[str, Any] | None:
-        raise NotImplementedError("Иван: см. CONTRACT.md")
+    def get_by_id(self, booking_id: int) -> dict | None:
+        with get_connection(self.db_path) as conn:
+            row = conn.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone()
+            return dict(row) if row is not None else None
 
-    def list_active_by_slot(self, slot_id: int) -> list[dict[str, Any]]:
-        raise NotImplementedError("Иван: см. CONTRACT.md")
+    def get_active_by_student(self, student_id: int, slot_id: int) -> dict | None:
+        with get_connection(self.db_path) as conn:
+            row = conn.execute(
+                "SELECT * FROM bookings WHERE student_id=? AND slot_id=? "
+                "AND status IN ('booked','confirmed') ORDER BY id DESC LIMIT 1",
+                (student_id, slot_id),
+            ).fetchone()
+            return dict(row) if row is not None else None
 
-    def list_not_notified(self, student_id: int) -> list[dict[str, Any]]:
-        raise NotImplementedError("Иван: см. CONTRACT.md")
+    def list_active_by_slot(self, slot_id: int) -> list[dict]:
+        with get_connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM bookings WHERE slot_id=? "
+                "AND status IN ('booked','confirmed') ORDER BY id",
+                (slot_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_not_notified(self, student_id: int) -> list[dict]:
+        with get_connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM bookings WHERE student_id=? AND notified=0 ORDER BY id",
+                (student_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     def update_status(self, booking_id: int, status: str) -> bool:
-        raise NotImplementedError("Иван: см. CONTRACT.md")
+        if not status:
+            raise ValueError("status не должен быть пустым")
+        with get_connection(self.db_path) as conn:
+            cur = conn.execute(
+                "UPDATE bookings SET status=?, "
+                "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+                (status, booking_id),
+            )
+            return cur.rowcount == 1
 
     def set_notified(self, booking_id: int, value: bool) -> bool:
-        raise NotImplementedError("Иван: см. CONTRACT.md")
+        with get_connection(self.db_path) as conn:
+            cur = conn.execute(
+                "UPDATE bookings SET notified=?, "
+                "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+                (int(bool(value)), booking_id),
+            )
+            return cur.rowcount == 1
 
-    def mark_reminded(self, booking_id: int, when: "datetime") -> bool:
-        raise NotImplementedError("Иван: см. CONTRACT.md")
+    def mark_reminded(self, booking_id: int, when: Any) -> bool:
+        with get_connection(self.db_path) as conn:
+            cur = conn.execute(
+                "UPDATE bookings SET reminded_at=?, "
+                "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+                (str(when), booking_id),
+            )
+            return cur.rowcount == 1
 
-    def list_unconfirmed_before(self, deadline: "datetime") -> list[dict[str, Any]]:
-        raise NotImplementedError("Иван: см. CONTRACT.md")
+    def list_unconfirmed_before(self, deadline: Any) -> list[dict]:
+        with get_connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM bookings WHERE status='booked' "
+                "AND (reminded_at IS NULL OR reminded_at < ?)",
+                (str(deadline),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+
+BookingRepository = RepoBookings
