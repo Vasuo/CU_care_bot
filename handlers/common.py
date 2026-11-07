@@ -84,7 +84,7 @@ def event_action(event, state_name=None):
     }
     if value in exact:
         return exact[value]
-    for prefix, action in (("booking:cancel:", "cancel"), ("booking:retry:", "book"),
+    for prefix, action in (("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:retry:", "book"),
                            ("queue:join:", "queue_join"), ("queue:leave", "queue_leave"),
                            ("filter:", "book"), ("page:", "book"),
                            ("slot:select:", "book"), ("comment:", "book")):

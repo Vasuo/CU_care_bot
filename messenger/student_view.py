@@ -29,6 +29,8 @@ def local_date(value):
 
 def render(code, data=None):
     data = data or {}
+    if code == "question":
+        return str(data["text"])
     if code == "row":
         return f"{local_date(data.get('start_at'))} · {data.get('specialist', data.get('specialist_id', ''))} · {data.get('specialist_type', '')} · {data.get('status', '')}"
     if code in TEXT:

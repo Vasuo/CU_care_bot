@@ -118,6 +118,13 @@ class Keyboards:
         return at.InlineKeyboardMarkup(inline_keyboard=[[
             at.InlineKeyboardButton(text="Пропустить", callback_data=Callback.SKIP_TEST)]])
 
+    def test_question_keyboard(self, options, token):
+        import aiogram.types as at
+        rows = [[at.InlineKeyboardButton(text=text, callback_data=f"test:answer:{token}:{index}")]
+                for index, text in enumerate(options)]
+        rows.append([at.InlineKeyboardButton(text="Пропустить", callback_data=Callback.SKIP_TEST)])
+        return at.InlineKeyboardMarkup(inline_keyboard=rows)
+
     # ---------------- фильтры ----------------
 
     def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "all", specialists=None) -> Any:
@@ -184,7 +191,8 @@ class Keyboards:
 
             label = f"{specialist} · {date} · {status}"
             rows.append([at.InlineKeyboardButton(text=f"Записаться ещё раз: {label}", callback_data=f"{Callback.MY_BOOKING_RETRY}:{booking_id}")])
-            rows.append([at.InlineKeyboardButton(text="Отменить", callback_data=f"{Callback.MY_BOOKING_CANCEL}:{booking_id}")])
+            if status in {"booked", "confirmed"}:
+                rows.append([at.InlineKeyboardButton(text="Отменить", callback_data=f"{Callback.MY_BOOKING_CANCEL}:{booking_id}")])
 
         rows.append([at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)])
         return at.InlineKeyboardMarkup(inline_keyboard=rows)
