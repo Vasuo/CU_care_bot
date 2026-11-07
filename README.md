@@ -1,52 +1,79 @@
-# CU care bot — Telegram UI Вовы, недели 1–2
+# CU care bot — Telegram-бот записи к специалистам
 
-Установка: `python -m pip install -r requirements.txt`.
-Запуск из корня: `python app.py` или `python -m bot.main`.
-Без настоящего BOT_TOKEN запуск завершается с понятным сообщением.
-Конфигурация Васко читает переменные окружения; пример — `.env.example`.
+Прототип: запись студентов к наставникам и психологам через Telegram-бота.
+Python 3.11+, aiogram 3.x, SQLite (WAL), unittest.
 
-## Границы ответственности
+## Быстрый старт
 
-- Вова: запуск aiogram 3, TelegramAdapter, клавиатуры, меню по ролям,
-  подключение guard, состояния и восстановление после рестарта.
-- Васко: конфигурация, UserService, guard, BookingService, render и операции БД.
-  В репозитории оставлены временные заглушки, без настоящих операций с БД.
-- Лев: окончательный MessengerAdapter и CorporateAdapter. Существующий контракт
-  временный и асинхронный; его ещё нужно согласовать с Львом. Корпоративная ветка
-  выбирает заглушку и завершает запуск с сообщением о неподключённом транспорте.
-- Кирилл: scheduler. Подключены startup/shutdown hooks к заглушке.
-- UI студента недели 2 реализован; для сквозной работы нужны сервисные API и
-  репозитории команды. Их заглушки явно отмечены в `handlers/student_ports.py`.
-  Админские сценарии недели 3 остаются каркасом.
+```cmd
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install -r requirements.txt
+copy .env.example .env
+python app.py
+```
 
-## Поведение недели 1
-
-`/start` и `/menu` проверяют доступ и показывают меню по роли.
-Проверка guard вызывается для каждого сообщения и callback, включая неизвестные.
-После перезапуска первое действие без `/start` или `/menu` сбрасывает сценарий
-с сообщением «сессия прервана, начните заново». MemoryStorage не хранит сессии на диске.
-Повторное нажатие «Записаться» не открывает второй сценарий: события одного
-пользователя обрабатываются последовательно. Атомарное бронирование в БД — часть
-Васко и будет подключено в сценарии недели 2.
-
-Объявлены состояния `student:test`, `student:filters`, `student:comment`,
-`admin:upload`, `admin:bulk_create`. В загрузке сразу принимается документ,
-после передачи в заглушку состояние очищается. Завершение действий и возврат
-в меню очищают FSM; переходы внутри сценария сохраняют состояние.
-
-TelegramAdapter использует `await` для API, возвращает False и пишет ошибку
-в `cunitar.action_log` при сбое. `ask_confirm` ждёт уникальный callback от
-того же пользователя, возвращает bool, имеет таймаут; старые кнопки не принимаются.
-Обновления получает Dispatcher через polling. `normalize_update` приводит
-сообщения и callback к общему формату; `get_update` не запускает второй polling.
+Заполни `.env` (`BOT_TOKEN`, `ADMIN_SEED_IDS`) — пример в `.env.example`.
+Без настоящего токена запуск завершится понятным сообщением.
 
 ## Проверка
 
-`python -B run_tests.py -v`
+```cmd
+python -B run_tests.py -v
+```
 
-Тесты подменяют Telegram API и UserService: проверяют доступ, меню, рестарт,
-повторный тап, состояния, файл администратора, подтверждение, сетевые ошибки,
-клавиатуры и scheduler hooks. Для реального smoke-теста нужны токен и реальные
-данные пользователей; ни токен, ни доступ к Telegram автономным тестам не нужны.
+Сейчас: **62 теста OK** (UI, сервисы, репозитории, scheduler).
+CI: `.github/workflows/tests.yml`.
 
-Текущая доработка сценариев студента и ограничения интеграции: [STUDENT_WORKFLOWS.md](STUDENT_WORKFLOWS.md).
+## Структура
+
+- `app.py` — точка запуска.
+- `bot/main.py` — сборка Dispatcher, DI сервисов, `init_db`, `seed_admins`.
+- `handlers/` — `common`, `student`, `specialist`, `admin`, `student_ports`.
+- `messenger/` — `adapters` (Telegram / Corporate), `keyboards`, `student_view`.
+- `services/` — `settings`, `results`, `user/booking/slot/waitlist`, `scheduler`.
+- `core/` — модели и enum'ы.
+- `db/` — `database.py`, `schema.sql`, `repo_*`, `seed_admin.py`.
+- `schema.sql` (корень) — копия `db/schema.sql` для тестов.
+- `tests/` — unittest: UI, сервисы, репозитории, scheduler.
+
+## Зоны ответственности (CONTRACT.md)
+
+- **Васко** — конфиг, `UserService`, `guard`, `BookingService`, `Result`/`render`, `db/database.py`, `db/repo_users.py`.
+- **Кирилл** — `SlotService`, `WaitlistService`, `scheduler_service.py`, тесты.
+- **Иван** — схема, `repo_slots/bookings/waitlist/logs`, `seed_admin`.
+- **Лев** — `CorporateAdapter` (пока заглушка, вне v1).
+- **Вова** — `bot/main.py`, `TelegramAdapter`, `keyboards`, `handlers/*`, UI студента.
+
+## Что готово
+
+**H1:**
+- скелет, модели, конфиг;
+- `UserService`, `guard`, `Result`/`render`, `Database`;
+- репозитории Ивана, схема с индексами, `seed_admins`, `init_db`;
+- каркас aiogram, меню по ролям, восстановление сессии;
+- CI.
+
+**H2 (UI):**
+- тест-опрос (UI) → фильтры → слоты с пагинацией → комментарий → запись;
+- «Мои записи»: отмена, повтор, `resend_if_not_notified`;
+- «Очередь»: join/leave, позиция.
+
+**H2 (сервисы):**
+- `BookingService` — book/cancel/confirm/decline/notified, `release` при сбое;
+- `SlotService` — create/list/close с каскадом;
+- `WaitlistService` — join/leave/offer_next/expire/position.
+
+## Что осталось
+
+- **Васко:** `TestService` и рабочий `StudentPorts` (`start_test`, `answer_test`, `list_bookings`, `set_notified`, `list_queue`, `queue_candidates`). Без них экраны студента в бою показывают «ожидает подключения».
+- **Иван:** `ListService` — CSV: парсер, валидация, apply, `upload_log`, `uploads/`.
+- **Кирилл:** реальные джобы в `scheduler.register_defaults` (напоминания, таймауты, закрытие за час); `SlotService.close` — async `notify`.
+- **Вова:** admin-сценарии (upload, bulk_create, отчёты, `/admins`) — каркас.
+- **Лев:** `CorporateAdapter` (вне v1).
+
+## Документы
+
+- `CONTRACT.md` — зоны, сигнатуры, правила.
+- `STUDENT_WORKFLOWS.md` — сценарии студента и ожидаемые API (`StudentPorts`).
+- `.env.example` — переменные окружения.
