@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, Message
 from messenger.keyboards import keyboards
 from services.user_service import UserService
 
-from services.results import Codes
+from services.results import Codes, render
 from core.models import Role
 
 logger = logging.getLogger("cunitar.handlers")
@@ -61,15 +61,40 @@ async def show_menu(event, state, text="Выберите действие:"):
     user = UserService.get_by_messenger_id(event.from_user.id)
     if not user or not user.get("is_active"):
         if isinstance(event, CallbackQuery):
-            await event.answer("доступ закрыт", show_alert=True)
+            await event.answer(render(Codes.ACCESS_DENIED), show_alert=True)
         else:
-            await event.answer("доступ закрыт")
+            await event.answer(render(Codes.ACCESS_DENIED))
         return
     target = event.message if isinstance(event, CallbackQuery) else event
     if isinstance(event, CallbackQuery):
         await event.answer()
     if target:
         await target.answer(text, reply_markup=keyboards.main_menu(user["role"]))
+
+
+def event_action(event, state_name=None):
+    """Имена действий — из существующей матрицы guard Васко."""
+    value = (event.data or "") if isinstance(event, CallbackQuery) else (event.text or "")
+    exact = {
+        "Записаться": "test_start", "menu:book": "test_start", "action:start_test": "test_start",
+        "action:skip_test": "test_skip", "Мои записи": "my_bookings", "menu:my_bookings": "my_bookings",
+        "Очередь": "queue_leave", "menu:queue": "queue_leave", "Мои слоты": "slot_edit",
+        "admin:upload": "upload_lists", "admin:create_slots": "bulk_create",
+        "admin:reports": "reports", "admin:users": "admins", "/admins": "admins",
+    }
+    if value in exact:
+        return exact[value]
+    for prefix, action in (("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:retry:", "book"),
+                           ("queue:join:", "queue_join"), ("queue:leave", "queue_leave"),
+                           ("filter:", "book"), ("page:", "book"),
+                           ("slot:select:", "book"), ("comment:", "book")):
+        if isinstance(event, CallbackQuery) and value.startswith(prefix):
+            return action
+    if not isinstance(event, CallbackQuery):
+        return {"student:comment": "book", "student:test": "test_start",
+                "student:filters": "book", "admin:upload": "upload_lists",
+                "admin:bulk_create": "bulk_create"}.get(state_name)
+    return None
 
 
 class ActionMiddleware(BaseMiddleware):
@@ -80,11 +105,11 @@ class ActionMiddleware(BaseMiddleware):
 
     async def __call__(self, handler, event, data):
         try:
-            if not await guard(event.from_user.id):
+            if not await guard(event.from_user.id, event_action(event, await data["state"].get_state())):
                 if isinstance(event, CallbackQuery):
-                    await event.answer("доступ закрыт", show_alert=True)
+                    await event.answer(render(Codes.ACCESS_DENIED), show_alert=True)
                 else:
-                    await event.answer("доступ закрыт")
+                    await event.answer(render(Codes.ACCESS_DENIED))
                 return
             adapter = data["adapter"]
             # Подтверждение обрабатываем до блокировки: ask_confirm ждёт этот callback.
@@ -103,6 +128,13 @@ class ActionMiddleware(BaseMiddleware):
                         await show_menu(event, state, "сессия прервана, начните заново")
                         return
                 return await handler(event, data)
+        except NotImplementedError:
+            logger.warning("Service dependency not connected", exc_info=True)
+            from messenger.student_view import render as render_student
+            target = event.message if isinstance(event, CallbackQuery) else event
+            if target:
+                await target.answer(render_student("unavailable"))
+            return None
         except Exception:
             logger.exception("handler failed: user=%s", event.from_user.id)
             # Ошибка одного update не завершает polling.

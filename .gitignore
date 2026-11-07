@@ -10,3 +10,7 @@ uploads/
 run_log.txt
 my_tasks.txt
 project_idea.txt
+.venv/
+.env.*
+!.env.example
+*.db-*

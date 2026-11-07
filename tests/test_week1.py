@@ -66,7 +66,7 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
         for user_id in (4, 5):
             await self.feed(user_id, "/start")
             await self.feed(user_id, callback="admin:upload")
-        self.assertEqual(self.texts().count("доступ закрыт"), 4)
+        self.assertEqual(self.texts().count("Доступ закрыт."), 4)
 
     async def test_restart_and_double_tap(self):
         await self.feed(text="старый ответ")
@@ -74,13 +74,15 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
         await self.feed(text="/start")
         await asyncio.gather(self.feed(text="Записаться"), self.feed(text="Записаться"))
         self.assertEqual(await self.state(1).get_state(), "student:test")
-        self.assertEqual(sum("ЗАГЛУШКА недели 2: тест" in (t or "") for t in self.texts()), 1)
+        self.assertEqual(sum("TestService пока не подключён" in (t or "") for t in self.texts()), 1)
         await self.feed(callback="action:skip_test")
         self.assertEqual(await self.state(1).get_state(), "student:filters")
-        await self.feed(callback="filter:type:mentor")
+        with patch("services.slot_service.SlotService.list_free", return_value=[]):
+            await self.feed(callback="filter:type:mentor")
         self.assertEqual((await self.state(1).get_data())["type"], "mentor")
-        await self.feed(callback="filter:apply")
-        self.assertIsNone(await self.state(1).get_state())
+        with patch("services.slot_service.SlotService.list_free", return_value=[]):
+            await self.feed(callback="filter:apply")
+        self.assertEqual(await self.state(1).get_state(), "student:filters")
         await self.feed(callback="menu:back")
         self.assertIsNone(await self.state(1).get_state())
 
