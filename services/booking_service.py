@@ -50,9 +50,9 @@ class _Service:
                 slot_id=slot_id, student_id=student_id, comment=comment,
             )
         except Exception:
-            # компенсация: слот свободен, раз бронь не вставилась
+            # компенсация: слот освобождаем, раз бронь не вставилась
             try:
-                self.repo_slots.close(slot_id)  # не идеально; Ивану нужен release(slot_id). отметим в CONTRACT.
+                self.repo_slots.release(slot_id)
             except Exception:
                 pass
             return Result(Codes.BOOKING_FAILED, {"slot_id": slot_id})
