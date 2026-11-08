@@ -45,10 +45,24 @@ class RepositoriesTests(unittest.TestCase):
             names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index'")}
         self.assertTrue({
             "idx_slots_status_start",
+            "idx_slots_specialist_start",
             "idx_bookings_slot_status",
             "idx_bookings_student_status",
             "idx_waitlist_slot_status",
         } <= names)
+
+    def test_slot_indexes_are_used_by_query_plans(self):
+        with get_connection(self.path) as c:
+            free_plan = " ".join(str(row[3]) for row in c.execute(
+                "EXPLAIN QUERY PLAN SELECT * FROM slots WHERE status='free' "
+                "AND start_at>=? ORDER BY start_at LIMIT 10", ("2030-01-01T00:00:00Z",)
+            ))
+            specialist_plan = " ".join(str(row[3]) for row in c.execute(
+                "EXPLAIN QUERY PLAN SELECT * FROM slots WHERE specialist_id=? "
+                "AND start_at<? ORDER BY start_at", (self.specialist, "2030-02-01T00:00:00Z")
+            ))
+        self.assertIn("idx_slots_status_start", free_plan)
+        self.assertIn("idx_slots_specialist_start", specialist_plan)
 
     def test_slots_try_book_release_get(self):
         repo = RepoSlots(self.path)
@@ -63,6 +77,23 @@ class RepositoriesTests(unittest.TestCase):
         self.assertTrue(repo.try_book(self.slot))
         self.assertTrue(repo.close(self.slot))  # закрытие занятого слота
         self.assertEqual(repo.get(self.slot)["status"], "closed")
+
+    def test_slots_edit_delete_list_by_specialist_and_bulk_insert(self):
+        repo = RepoSlots(self.path)
+        self.assertTrue(repo.edit(self.slot, "2030-01-02T10:00:00Z", "2030-01-02T10:30:00Z"))
+        self.assertEqual(repo.get_by_id(self.slot)["start_at"], "2030-01-02T10:00:00Z")
+        rows = repo.list_by_specialist(self.specialist, {
+            "from_at": "2030-01-02T09:00:00Z", "to_at": "2030-01-03T00:00:00Z",
+        })
+        self.assertEqual([row["id"] for row in rows], [self.slot])
+        ids = repo.bulk_insert([{
+            "specialist_id": self.specialist,
+            "start_at": "2030-01-03T10:00:00Z",
+            "end_at": "2030-01-03T10:30:00Z",
+        }])
+        self.assertEqual(len(ids), 1)
+        self.assertTrue(repo.delete(ids[0]))
+        self.assertIsNone(repo.get_by_id(ids[0]))
 
     def test_slots_list_free_returns_specialist_name(self):
         repo = RepoSlots(self.path)

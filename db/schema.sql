@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS test_results (
 -- Индексы из CONTRACT.md
 CREATE INDEX IF NOT EXISTS idx_slots_status_start
     ON slots(status, start_at);
+CREATE INDEX IF NOT EXISTS idx_slots_specialist_start
+    ON slots(specialist_id, start_at);
 CREATE INDEX IF NOT EXISTS idx_bookings_slot_status
     ON bookings(slot_id, status);
 CREATE INDEX IF NOT EXISTS idx_bookings_student_status
