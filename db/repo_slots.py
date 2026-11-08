@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from db.database import get_connection
+from db.database import connection as get_connection
 
 
 class RepoSlots:

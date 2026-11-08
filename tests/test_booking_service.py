@@ -227,6 +227,12 @@ class SlotServiceCloseTests(unittest.TestCase):
                 )
                 return cur.rowcount == 1
 
+            def list_offered_by_slot(self, slot_id):
+                return self._db.fetchall(
+                    "SELECT * FROM waitlist WHERE slot_id=? AND status='offered' ORDER BY id",
+                    (slot_id,),
+                )
+
         rw = FakeRepoWaitlist(db)
         SlotService.init(rs, rb)
         WaitlistService.init(rs, rw)

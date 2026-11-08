@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
+from core.waitlist import WaitlistService as DomainWaitlistService
 from db.repo_slots import RepoSlots
 from db.repo_waitlist import RepoWaitlist
 from services.results import Codes, Result
@@ -19,113 +20,82 @@ def _utcnow() -> datetime:
 
 
 class WaitlistService:
-    _repo_slots: Optional[RepoSlots] = None
-    _repo_waitlist: Optional[RepoWaitlist] = None
-    _clock: Callable[[], datetime] = staticmethod(_utcnow)
-    _offer_timeout_min: int = 30
+    _service: DomainWaitlistService | None = None
 
     @classmethod
     def init(cls, repo_slots: RepoSlots, repo_waitlist: RepoWaitlist,
              clock: Callable[[], datetime] = _utcnow,
-             offer_timeout_min: int = 30) -> None:
-        cls._repo_slots = repo_slots
-        cls._repo_waitlist = repo_waitlist
-        cls._clock = clock
-        cls._offer_timeout_min = offer_timeout_min
+             offer_timeout_min: int = 30, repo_bookings: Any = None) -> None:
+        cls._service = DomainWaitlistService(repo_waitlist, repo_slots, repo_bookings,
+                                             clock, offer_timeout_min)
 
     @classmethod
-    def _ensure(cls) -> tuple[RepoSlots, RepoWaitlist]:
-        if cls._repo_slots is None or cls._repo_waitlist is None:
+    def _ensure(cls) -> DomainWaitlistService:
+        if cls._service is None:
             raise RuntimeError("WaitlistService.init(...) не вызван")
-        return cls._repo_slots, cls._repo_waitlist
+        return cls._service
 
     # ---------------- join / leave ----------------
 
     @classmethod
     def join(cls, slot_id: int, student_id: int) -> Result:
-        repo_slots, repo_waitlist = cls._ensure()
-        slot = repo_slots.get(slot_id)
-        if slot is None:
-            return Result(Codes.NOT_FOUND, {"slot_id": slot_id})
-        # уже в очереди?
-        for row in repo_waitlist.list_by_slot_ordered(slot_id):
-            if int(row["student_id"]) == student_id and row["status"] in ("waiting", "offered"):
-                return Result(Codes.DUPLICATE, {"slot_id": slot_id})
-        entry_id = repo_waitlist.insert(slot_id=slot_id, student_id=student_id)
-        position = cls.my_position(slot_id, student_id)
-        return Result(Codes.WAITLIST_JOINED,
-                      {"slot_id": slot_id, "entry_id": entry_id, "position": position})
+        return cls._result(cls._ensure().join(student_id, slot_id))
 
     @classmethod
     def leave(cls, slot_id: int, student_id: int) -> Result:
-        _, repo_waitlist = cls._ensure()
-        for row in repo_waitlist.list_by_slot_ordered(slot_id):
-            if int(row["student_id"]) == student_id and row["status"] in ("waiting", "offered"):
-                ok = repo_waitlist.update_status(row["id"], "expired")
-                return Result(Codes.WAITLIST_LEFT if ok else Codes.WAITLIST_NOT_FOUND,
-                              {"slot_id": slot_id})
-        return Result(Codes.WAITLIST_NOT_FOUND, {"slot_id": slot_id})
+        return cls._result(cls._ensure().leave(student_id, slot_id))
 
     # ---------------- offer / accept / expire ----------------
 
     @classmethod
     def offer_next(cls, slot_id: int) -> Result:
-        """Следующему из очереди предложить слот. Идемпотентно."""
-        repo_slots, repo_waitlist = cls._ensure()
-        slot = repo_slots.get(slot_id)
-        if slot is None:
-            return Result(Codes.NOT_FOUND, {"slot_id": slot_id})
-        if slot["status"] != "free":
-            return Result(Codes.SLOT_TAKEN, {"slot_id": slot_id})
-        for row in repo_waitlist.list_by_slot_ordered(slot_id):
-            if row["status"] != "waiting":
-                continue
-            if repo_waitlist.update_status(row["id"], "offered"):
-                return Result(Codes.OK, {"slot_id": slot_id,
-                                         "student_id": int(row["student_id"]),
-                                         "entry_id": row["id"]})
-            return Result(Codes.INVALID, {"slot_id": slot_id})
-        return Result(Codes.NO_SLOTS, {"slot_id": slot_id})
+        service = cls._ensure()
+        result = service.offer_next(slot_id)
+        if result.code == Codes.NOT_FOUND and service.repo_slots.get_by_id(slot_id) is not None:
+            result = type(result)(Codes.NO_SLOTS, result.data)
+        return cls._result(result)
 
     @classmethod
     def accept(cls, entry_id: int) -> Result:
-        _, repo_waitlist = cls._ensure()
-        ok = repo_waitlist.update_status(entry_id, "accepted")
-        return Result(Codes.OK if ok else Codes.NOT_FOUND, {"entry_id": entry_id})
+        return cls._result(cls._ensure().accept(entry_id))
 
     @classmethod
     def expire(cls, entry_id: int) -> Result:
-        _, repo_waitlist = cls._ensure()
-        ok = repo_waitlist.update_status(entry_id, "expired")
-        return Result(Codes.OK if ok else Codes.NOT_FOUND, {"entry_id": entry_id})
+        return cls._result(cls._ensure().expire(entry_id))
 
     @classmethod
-    def notify_segment(cls, slot_id: int, notify: Callable[[int, str], Any],
-                       text: str = "Освободился слот. Подтвердите запись.") -> list[int]:
-        """Разослать уведомление всем, кому предложен этот слот."""
-        _, repo_waitlist = cls._ensure()
-        touched: list[int] = []
-        for row in repo_waitlist.list_by_slot_ordered(slot_id):
-            if row["status"] != "offered":
-                continue
-            sid = int(row["student_id"])
+    def notify_segment(cls, slot_id: int, notify: Callable[[int, str], Any] | None = None,
+                       text: str | None = None) -> list[int]:
+        # Compatibility arguments are ignored: delivery and message text belong in handlers.
+        return cls._ensure().notify_segment(slot_id)
+
+    @classmethod
+    def notify_offered(cls, slot_id: int, notify: Callable[[int, str], Any] | None,
+                       text: str) -> list[int]:
+        """Legacy delivery hook for offers invalidated when an administrator closes a slot."""
+        if notify is None:
+            return []
+        rows = cls._ensure().repo_waitlist.list_offered_by_slot(slot_id)
+        delivered: list[int] = []
+        for row in rows:
+            student_id = int(row["student_id"])
             try:
-                notify(sid, text)
-                touched.append(sid)
+                notify(student_id, text)
+                delivered.append(student_id)
             except Exception:
-                pass
-        return touched
+                continue
+        return delivered
 
     # ---------------- позиция / список ----------------
 
     @classmethod
     def my_position(cls, slot_id: int, student_id: int) -> int | None:
-        _, repo_waitlist = cls._ensure()
-        n = 0
-        for row in repo_waitlist.list_by_slot_ordered(slot_id):
-            if row["status"] != "waiting":
-                continue
-            n += 1
-            if int(row["student_id"]) == student_id:
-                return n
-        return None
+        return cls._ensure().my_position(student_id, slot_id)
+
+    @classmethod
+    def list_my(cls, student_id: int):
+        return cls._ensure().list_my(student_id)
+
+    @staticmethod
+    def _result(result: Any) -> Result:
+        return Result(result.code, result.data)

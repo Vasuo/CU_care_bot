@@ -5,6 +5,7 @@ close — Васко (каскад + notify callback). Каркас минима
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, Callable, Optional
 
@@ -12,6 +13,8 @@ from core.slots import BulkTemplate, SlotService as DomainSlotService
 from db.repo_bookings import RepoBookings
 from db.repo_slots import RepoSlots
 from services.results import Codes, Result
+
+logger = logging.getLogger(__name__)
 
 
 class SlotService:
@@ -104,12 +107,12 @@ class SlotService:
         if notify is not None:
             from services.waitlist_service import WaitlistService  # ленивый импорт
             try:
-                WaitlistService.notify_segment(
+                WaitlistService.notify_offered(
                     slot_id, notify,
                     text="Слот закрыт специалистом. Предложение отменено.",
                 )
-            except RuntimeError:
-                # WaitlistService не инициализирован — не блокируем close
-                pass
+            except Exception:
+                # Очередь может быть недоступна, но закрытие слота уже выполнено.
+                logger.exception("Waitlist notification failed for slot_id=%s", slot_id)
 
         return Result(Codes.OK, {"slot_id": slot_id, "touched": touched})
