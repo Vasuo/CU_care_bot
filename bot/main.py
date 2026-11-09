@@ -70,9 +70,10 @@ def _init_services(adapter):
     UserService.init(db)
     BookingService.init(repo_slots, repo_bookings,
                         close_before_min=settings.CLOSE_BEFORE_MIN)
-    SlotService.init(repo_slots, repo_bookings)
+    SlotService.init(repo_slots, repo_bookings, repo_users=repo_users, tz=settings.TZ)
     WaitlistService.init(repo_slots, repo_waitlist,
-                         offer_timeout_min=settings.OFFER_TIMEOUT_MIN)
+                         offer_timeout_min=settings.OFFER_TIMEOUT_MIN,
+                         repo_bookings=repo_bookings)
 
     return {
         "database": db,
