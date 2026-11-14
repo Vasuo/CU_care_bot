@@ -14,3 +14,5 @@ project_idea.txt
 .env.*
 !.env.example
 *.db-*
+reports/
+.pytest_cache/
