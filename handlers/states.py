@@ -10,3 +10,7 @@ class student(StatesGroup):
 class admin(StatesGroup):
     upload = State()
     bulk_create = State()
+
+
+class specialist(StatesGroup):
+    slot_form = State()

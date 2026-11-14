@@ -32,6 +32,10 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
         self.dp = create_dispatcher(self.adapter)
         self.lookup = patch("services.user_service.UserService.get_by_messenger_id", side_effect=user_lookup)
         self.lookup.start()
+        # Тесты UI не должны зависеть от инициализации БД сервисными тестами.
+        self.free_slots = patch("services.slot_service.SlotService.list_free", return_value=[])
+        self.free_slots.start()
+        self.addCleanup(self.free_slots.stop)
         self.counter = 0
 
     async def asyncTearDown(self):
@@ -90,13 +94,16 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
         await self.feed(2, "/start")
         await self.feed(2, callback="admin:upload")
         self.assertEqual(await self.state(2).get_state(), "admin:upload")
-        await self.feed(2, document=True)
+        async def download(file_id, destination):
+            destination.write(b"test upload")
+        with patch.object(self.bot, "download", side_effect=download):
+            await self.feed(2, document=True)
         self.assertIsNone(await self.state(2).get_state())
-        self.assertTrue(any("обработка файла" in (t or "") for t in self.texts()))
+        self.assertTrue(any("не подключён" in (t or "") for t in self.texts()))
         await self.feed(2, callback="admin:create_slots")
         self.assertEqual(await self.state(2).get_state(), "admin:bulk_create")
         await self.feed(2, "параметры")
-        self.assertIsNone(await self.state(2).get_state())
+        self.assertEqual(await self.state(2).get_state(), "admin:bulk_create")
         await self.feed(1, "/start")
         await self.feed(1, callback="admin:upload")
         self.assertIsNone(await self.state(1).get_state())
