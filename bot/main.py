@@ -8,6 +8,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from handlers import common, student, specialist, admin
 from messenger.adapters import TelegramAdapter, CorporateAdapter
 from services import settings
+from services.settings import settings as config
 from services.scheduler_service import create_scheduler
 from utils.logging import get_logger
 
@@ -54,14 +55,14 @@ def _init_services(adapter):
     from services.waitlist_service import WaitlistService
 
     # 1) инициализация схемы + индексов (идемпотентно)
-    init_db(settings.DB_PATH)
+    init_db(config.DB_PATH)
     # 2) сид админов из ADMIN_SEED_IDS (идемпотентно)
     try:
-        seed_admins(db_path=settings.DB_PATH)
+        seed_admins(db_path=config.DB_PATH)
     except Exception:
         logger.exception("seed_admins failed")
 
-    db = Database(settings.DB_PATH)
+    db = Database(config.DB_PATH)
     repo_users = RepoUsers(db)
     repo_slots = RepoSlots(db)
     repo_bookings = RepoBookings(db)
@@ -70,10 +71,10 @@ def _init_services(adapter):
 
     UserService.init(db)
     BookingService.init(repo_slots, repo_bookings,
-                        close_before_min=settings.CLOSE_BEFORE_MIN)
-    SlotService.init(repo_slots, repo_bookings, repo_users=repo_users, tz=settings.TZ)
+                        close_before_min=config.CLOSE_BEFORE_MIN)
+    SlotService.init(repo_slots, repo_bookings, repo_users=repo_users, tz=config.TZ)
     WaitlistService.init(repo_slots, repo_waitlist,
-                         offer_timeout_min=settings.OFFER_TIMEOUT_MIN,
+                         offer_timeout_min=config.OFFER_TIMEOUT_MIN,
                          repo_bookings=repo_bookings)
 
     return {
@@ -88,7 +89,7 @@ def _init_services(adapter):
         "slot_service": SlotService,
         "waitlist_service": WaitlistService,
         "adapter": adapter,
-        "settings": settings,
+        "settings": config,
     }
 
 
