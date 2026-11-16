@@ -14,7 +14,7 @@ from services.results import Codes
 
 
 def interval(text):
-    parts = text.split(";")
+    parts = text.splitlines() if "\n" in text or "\r" in text else text.split(";")
     if len(parts) != 2:
         raise ValueError()
     return tuple(datetime.strptime(part.strip(), "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo(settings.TZ)) for part in parts)
@@ -82,7 +82,8 @@ def create_router(ports=None):
         try:
             start, end = interval(message.text)
         except ValueError:
-            await message.answer(render(Codes.INVALID))
+            await message.answer(render(Codes.INVALID) + "\n\n" + render("interval"),
+                                 reply_markup=keyboards.staff_back())
             return
         data = await state.get_data()
         actor, sid = identity(message)
