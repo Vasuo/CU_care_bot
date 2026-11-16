@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from db.database import get_connection
+from db.database import connection as get_connection
 
 
 class RepoUsers:
@@ -23,9 +23,14 @@ class RepoUsers:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             return self._decode(row)
 
-    def get_by_messenger_id(self, messenger_id: int) -> dict[str, Any] | None:
-        with get_connection(self.db_path) as conn:
+    def get_by_messenger_id(self, messenger_id: int | str, conn=None) -> dict[str, Any] | None:
+        if conn is not None:
             row = conn.execute(
+                "SELECT * FROM users WHERE messenger_id = ?", (str(messenger_id),)
+            ).fetchone()
+            return self._decode(row)
+        with get_connection(self.db_path) as connection:
+            row = connection.execute(
                 "SELECT * FROM users WHERE messenger_id = ?", (str(messenger_id),)
             ).fetchone()
             return self._decode(row)
@@ -58,14 +63,43 @@ class RepoUsers:
         course: int | str | None = None,
         stream: str | None = None,
         active: bool = True,
+        conn=None,
     ) -> int:
-        with get_connection(self.db_path) as conn:
+        if conn is not None:
             cur = conn.execute(
                 "INSERT INTO users(messenger_id, role, full_name, course, stream, active) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (str(messenger_id), role, full_name, course, stream, int(active)),
             )
             return int(cur.lastrowid)
+        with get_connection(self.db_path) as connection:
+            cur = connection.execute(
+                "INSERT INTO users(messenger_id, role, full_name, course, stream, active) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (str(messenger_id), role, full_name, course, stream, int(active)),
+            )
+            return int(cur.lastrowid)
+
+    def update_profile(
+        self,
+        user_id: int,
+        *,
+        role: str,
+        full_name: str,
+        course: int | str | None = None,
+        stream: str | None = None,
+        active: bool = True,
+        conn=None,
+    ) -> bool:
+        params = (role, full_name, course, stream, int(bool(active)), user_id)
+        sql = (
+            "UPDATE users SET role=?, full_name=?, course=?, stream=?, active=?, "
+            "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?"
+        )
+        if conn is not None:
+            return conn.execute(sql, params).rowcount == 1
+        with get_connection(self.db_path) as connection:
+            return connection.execute(sql, params).rowcount == 1
 
     def update_active(self, user_id: int, active: bool) -> bool:
         with get_connection(self.db_path) as conn:
