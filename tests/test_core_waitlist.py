@@ -12,12 +12,16 @@ from db.repo_waitlist import RepoWaitlist
 class WaitlistDomainTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
+        def _cleanup():
+            import gc, time
+            gc.collect(); time.sleep(0.05)
+            tmp.cleanup()
+        self.addCleanup(_cleanup)
         self.db_path = str(Path(tmp.name) / "test.sqlite3")
         from db.database import get_connection
         conn = get_connection(self.db_path)
         try:
-            schema = Path("schema.sql").read_text(encoding="utf-8")
+            schema = Path("db/schema.sql").read_text(encoding="utf-8")
             conn.executescript(schema)
             for i in range(1, 7):
                 conn.execute("INSERT INTO users(id,messenger_id,role,full_name) VALUES(?,?,?,?)",

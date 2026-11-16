@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from db.database import connection as get_connection
+from db.database import connection, get_connection
 
 
 class RepoSlots:
@@ -29,7 +29,7 @@ class RepoSlots:
             raise ValueError(f"Неизвестные поля: {', '.join(sorted(unknown))}")
         kw.setdefault("status", "free")
         columns = list(kw)
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             cur = conn.execute(
                 f"INSERT INTO slots ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
                 [kw[k] for k in columns],
@@ -37,7 +37,7 @@ class RepoSlots:
             return int(cur.lastrowid)
 
     def edit(self, slot_id: int, start_at: str, end_at: str) -> bool:
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             cur = conn.execute(
                 "UPDATE slots SET start_at=?, end_at=?, "
                 "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
@@ -46,44 +46,37 @@ class RepoSlots:
             return cur.rowcount == 1
 
     def delete(self, slot_id: int) -> bool:
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             cur = conn.execute("DELETE FROM slots WHERE id=? AND status='free'", (slot_id,))
             return cur.rowcount == 1
 
     def bulk_insert(self, slots: list[dict[str, Any]]) -> list[int]:
-        """Вставить список слотов одной транзакцией; при ошибке откатить весь пакет."""
         allowed = {"specialist_id", "start_at", "end_at", "created_by", "status"}
         ids: list[int] = []
-        with get_connection(self.db_path) as conn:
-            conn.execute("BEGIN")
-            try:
-                for slot in slots:
-                    unknown = set(slot) - allowed
-                    if unknown or not {"specialist_id", "start_at", "end_at"} <= set(slot):
-                        raise ValueError("Некорректные поля слота")
-                    row = {"status": "free", **slot}
-                    columns = list(row)
-                    cur = conn.execute(
-                        f"INSERT INTO slots ({', '.join(columns)}) "
-                        f"VALUES ({', '.join('?' for _ in columns)})",
-                        [row[key] for key in columns],
-                    )
-                    ids.append(int(cur.lastrowid))
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
+        with connection(self.db_path) as conn:
+            for slot in slots:
+                unknown = set(slot) - allowed
+                if unknown or not {"specialist_id", "start_at", "end_at"} <= set(slot):
+                    raise ValueError("Некорректные поля слота")
+                row = {"status": "free", **slot}
+                columns = list(row)
+                cur = conn.execute(
+                    f"INSERT INTO slots ({', '.join(columns)}) "
+                    f"VALUES ({', '.join('?' for _ in columns)})",
+                    [row[key] for key in columns],
+                )
+                ids.append(int(cur.lastrowid))
         return ids
 
     def try_book(self, slot_id: int) -> bool:
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             cur = conn.execute(
                 "UPDATE slots SET status='booked', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
                 "WHERE id=? AND status='free'", (slot_id,))
             return cur.rowcount == 1
 
     def release(self, slot_id: int) -> bool:
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             cur = conn.execute(
                 "UPDATE slots SET status='free', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
                 "WHERE id=? AND status='booked'", (slot_id,))
@@ -112,7 +105,6 @@ class RepoSlots:
             raise ValueError(f"Неизвестные фильтры: {', '.join(sorted(unknown))}")
         if limit < 1 or offset < 0:
             raise ValueError("limit должен быть > 0, offset >= 0")
-        # JOIN users, чтобы отдать имя специалиста для UI Вовы
         sql = (
             "SELECT s.*, "
             "       u.full_name AS specialist, "
@@ -135,7 +127,7 @@ class RepoSlots:
                 params.append(filters[key])
         sql += " ORDER BY s.start_at LIMIT ? OFFSET ?"
         params.extend((limit, offset))
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
     def list_by_specialist(self, specialist_id: int, period: dict[str, Any] | None = None) -> list[dict]:
@@ -153,19 +145,18 @@ class RepoSlots:
             sql += " AND start_at < ?"
             params.append(period["to_at"])
         sql += " ORDER BY start_at"
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
     def close(self, slot_id: int) -> bool:
-        # Закрываем и свободный, и занятый (SlotService.close сначала отменяет брони)
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             cur = conn.execute(
                 "UPDATE slots SET status='closed', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
                 "WHERE id=? AND status IN ('free','booked')", (slot_id,))
             return cur.rowcount == 1
 
     def get(self, slot_id: int) -> dict | None:
-        with get_connection(self.db_path) as conn:
+        with connection(self.db_path) as conn:
             row = conn.execute("SELECT * FROM slots WHERE id=?", (slot_id,)).fetchone()
             return dict(row) if row is not None else None
 

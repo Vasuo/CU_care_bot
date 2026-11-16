@@ -84,7 +84,7 @@ def get_connection(db_path: str | Path | None = None) -> sqlite3.Connection:
     path = _resolve_db_path(db_path)
     if path != ":memory:":
         Path(path).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30.0)
+    conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
@@ -141,6 +141,7 @@ def connection(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection
     """
     conn = get_connection(db_path)
     try:
+        conn.execute("BEGIN") 
         yield conn
         conn.commit()
     except Exception:

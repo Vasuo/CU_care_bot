@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from typing import Any
-
-from db.database import connection, connection as get_connection
+from db.database import connection, get_connection
 
 
 class RepoWaitlist:
@@ -96,32 +95,42 @@ class RepoWaitlist:
             ).fetchone() is not None
 
     def offer_next(self, slot_id: int, offered_at: str) -> dict | None:
-        """Atomically return the existing offer or offer the oldest waiting entry."""
-        with connection(self.db_path) as conn:
+        conn = get_connection(self.db_path)
+        try:
             conn.execute("BEGIN IMMEDIATE")
             existing = conn.execute(
                 "SELECT * FROM waitlist WHERE slot_id=? AND status='offered' "
                 "ORDER BY offered_at, id LIMIT 1", (slot_id,),
             ).fetchone()
             if existing is not None:
+                conn.commit()
                 return dict(existing)
             slot = conn.execute("SELECT status FROM slots WHERE id=?", (slot_id,)).fetchone()
             if slot is None or slot["status"] != "free":
+                conn.commit()
                 return None
             first = conn.execute(
                 "SELECT * FROM waitlist WHERE slot_id=? AND status='waiting' "
                 "ORDER BY created_at, id LIMIT 1", (slot_id,),
             ).fetchone()
             if first is None:
+                conn.commit()
                 return None
             cur = conn.execute(
                 "UPDATE waitlist SET status='offered', offered_at=? "
                 "WHERE id=? AND status='waiting'", (offered_at, first["id"]),
             )
             if cur.rowcount != 1:
+                conn.commit()
                 return None
             row = conn.execute("SELECT * FROM waitlist WHERE id=?", (first["id"],)).fetchone()
+            conn.commit()
             return dict(row)
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def expire_offer(self, entry_id: int, offered_before: str) -> bool:
         with get_connection(self.db_path) as conn:

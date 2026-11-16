@@ -58,6 +58,8 @@ class WeekTwoThreeTests(unittest.TestCase):
             )
 
     def tearDown(self):
+        import gc, time
+        gc.collect(); time.sleep(0.05)
         self.tmp.cleanup()
 
     def test_week2_csv_import_masking_and_rotation(self):

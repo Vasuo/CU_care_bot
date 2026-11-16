@@ -7,7 +7,7 @@ Offer_next: слот должен быть free → offered_at + смена ст
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Awaitable
 
 from core.waitlist import WaitlistService as DomainWaitlistService
 from db.repo_slots import RepoSlots
@@ -70,9 +70,8 @@ class WaitlistService:
         return cls._ensure().notify_segment(slot_id)
 
     @classmethod
-    def notify_offered(cls, slot_id: int, notify: Callable[[int, str], Any] | None,
-                       text: str) -> list[int]:
-        """Legacy delivery hook for offers invalidated when an administrator closes a slot."""
+    async def notify_offered(cls, slot_id: int, notify: Callable[[int, str], Awaitable[Any]] | None,
+                            text: str) -> list[int]:
         if notify is None:
             return []
         rows = cls._ensure().repo_waitlist.list_offered_by_slot(slot_id)
@@ -80,7 +79,7 @@ class WaitlistService:
         for row in rows:
             student_id = int(row["student_id"])
             try:
-                notify(student_id, text)
+                await notify(student_id, text)
                 delivered.append(student_id)
             except Exception:
                 continue

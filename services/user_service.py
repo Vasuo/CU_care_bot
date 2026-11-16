@@ -6,9 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from db.database import Database
 from db.repo_users import RepoUsers
-from services.settings import settings
 
 
 class UserService:
@@ -23,8 +21,8 @@ class UserService:
     @classmethod
     def _ensure(cls) -> RepoUsers:
         if cls._repo is None:
-            cls.init(Database(settings.DB_PATH))
-        return cls._repo  # type: ignore[return-value]
+            raise RuntimeError("UserService.init(...) не вызван")
+        return cls._repo
 
     @classmethod
     def get_by_messenger_id(cls, messenger_id: int) -> dict[str, Any] | None:

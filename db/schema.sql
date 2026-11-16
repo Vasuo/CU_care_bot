@@ -97,8 +97,7 @@ CREATE TABLE IF NOT EXISTS action_log (
 CREATE TABLE IF NOT EXISTS test_results (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id       INTEGER NOT NULL,
-    answers          TEXT NOT NULL
-                     CHECK (json_valid(answers) AND json_type(answers) = 'object'),
+    answers          TEXT NOT NULL,
     recommended_type TEXT NOT NULL
                      CHECK (recommended_type IN ('mentor', 'psychologist')),
     created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

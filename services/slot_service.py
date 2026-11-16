@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Awaitable
 
 from core.slots import BulkTemplate, SlotService as DomainSlotService
 from db.repo_bookings import RepoBookings
@@ -79,40 +79,31 @@ class SlotService:
     # ---------------- Васко: close с каскадом + notify ----------------
 
     @classmethod
-    def close(cls, slot_id: int, notify: Callable[[int, str], Any] | None = None) -> Result:
-        """Закрыть слот: каскадно отменить активные брони, уведомить затронутых
-        и очередь со статусом 'offered'. notify(student_id, text) — после смены статуса.
-        """
+    async def close(cls, slot_id: int, notify: Callable[[int, str], Awaitable[Any]] | None = None) -> Result:
         repo_slots, repo_bookings = cls._ensure()
 
-        # 1) каскад: отменить активные брони
         touched: list[int] = []
         for b in repo_bookings.list_active_by_slot(slot_id):
             if repo_bookings.update_status(b["id"], "cancelled"):
                 touched.append(int(b["student_id"]))
 
-        # 2) закрыть слот
         if not repo_slots.close(slot_id):
             return Result(Codes.NOT_FOUND, {"slot_id": slot_id})
 
-        # 3) уведомить отменённых студентов
         if notify is not None:
             for sid in touched:
                 try:
-                    notify(sid, "Ваша запись отменена: слот закрыт специалистом.")
+                    await notify(sid, "Ваша запись отменена: слот закрыт специалистом.")
                 except Exception:
-                    pass
+                    logger.exception("notify failed: student=%s slot=%s", sid, slot_id)
 
-        # 4) уведомить очередь: только тех, кому уже был предложен слот (offered)
-        if notify is not None:
-            from services.waitlist_service import WaitlistService  # ленивый импорт
+            from services.waitlist_service import WaitlistService
             try:
-                WaitlistService.notify_offered(
+                await WaitlistService.notify_offered(
                     slot_id, notify,
                     text="Слот закрыт специалистом. Предложение отменено.",
                 )
             except Exception:
-                # Очередь может быть недоступна, но закрытие слота уже выполнено.
                 logger.exception("Waitlist notification failed for slot_id=%s", slot_id)
 
         return Result(Codes.OK, {"slot_id": slot_id, "touched": touched})

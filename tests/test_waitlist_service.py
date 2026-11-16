@@ -88,7 +88,7 @@ class FakeRepoWaitlist(RepoWaitlist):
 def _setup():
     db = Database(":memory:")
     from pathlib import Path
-    db.executescript(Path("schema.sql").read_text(encoding="utf-8"))
+    db.executescript(Path("db/schema.sql").read_text(encoding="utf-8"))
     for mid, role, name in (("1", "student", "A"), ("2", "student", "B"), ("3", "student", "C"),
                             ("9", "specialist", "Spec")):
         db.execute(

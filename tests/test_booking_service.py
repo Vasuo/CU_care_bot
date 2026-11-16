@@ -86,7 +86,7 @@ class FakeRepoBookings(RepoBookings):
 def _setup():
     db = Database(":memory:")
     from pathlib import Path
-    db.executescript(Path("schema.sql").read_text(encoding="utf-8"))
+    db.executescript(Path("db/schema.sql").read_text(encoding="utf-8"))
     db.execute("INSERT INTO users(messenger_id, role, full_name) VALUES('1','student','Студент')")
     db.execute("INSERT INTO users(messenger_id, role, full_name) VALUES('2','specialist','Спец')")
     db.execute("INSERT INTO specialists(user_id, type) VALUES(2, 'mentor')")
@@ -172,8 +172,8 @@ class BookingServiceTests(unittest.TestCase):
         self.assertEqual(touched, [1])
 
 
-class SlotServiceCloseTests(unittest.TestCase):
-    def test_close_cancels_bookings_and_notifies(self):
+class SlotServiceCloseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_close_cancels_bookings_and_notifies(self):
         db, rs, rb = _setup()
         from services.slot_service import SlotService
         BookingService.init(rs, rb)
@@ -183,7 +183,9 @@ class SlotServiceCloseTests(unittest.TestCase):
         self.assertEqual(r.code, Codes.BOOKED)
 
         notified: list[tuple[int, str]] = []
-        result = SlotService.close(1, notify=lambda sid, text: notified.append((sid, text)))
+        async def notify(sid, text):
+            notified.append((sid, text))
+        result = await SlotService.close(1, notify=notify)
         self.assertEqual(result.code, Codes.OK)
         self.assertEqual(result.data["touched"], [1])
         self.assertEqual(len(notified), 1)
@@ -194,15 +196,17 @@ class SlotServiceCloseTests(unittest.TestCase):
         slot = db.fetchone("SELECT status FROM slots WHERE id=1")
         self.assertEqual(slot["status"], "closed")
 
-    def test_close_without_bookings(self):
+    async def test_close_without_bookings(self):
         db, rs, rb = _setup()
         from services.slot_service import SlotService
         SlotService.init(rs, rb)
-        result = SlotService.close(1, notify=lambda sid, t: None)
+        async def notify(sid, t):
+            pass
+        result = await SlotService.close(1, notify=notify)
         self.assertEqual(result.code, Codes.OK)
         self.assertEqual(result.data["touched"], [])
 
-    def test_close_notifies_offered_waitlist(self):
+    async def test_close_notifies_offered_waitlist(self):
         db, rs, rb = _setup()
         from db.repo_waitlist import RepoWaitlist
         from services.slot_service import SlotService
@@ -242,7 +246,9 @@ class SlotServiceCloseTests(unittest.TestCase):
         )
 
         sent: list[tuple[int, str]] = []
-        result = SlotService.close(1, notify=lambda sid, t: sent.append((sid, t)))
+        async def notify(sid, t):
+            sent.append((sid, t))
+        result = await SlotService.close(1, notify=notify)
         self.assertEqual(result.code, Codes.OK)
         self.assertTrue(any(sid == 2 and "Слот закрыт" in t for sid, t in sent))
 
