@@ -1,48 +1,126 @@
-"""Каркас FSM Вовы. Импорт/создание в сервисах других участников не реализованы."""
+"""Админский UI Вовы: массовое создание, получение файла, /admins."""
+import io
+import logging
+from datetime import date, time
 from aiogram import F, Router
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery
+from aiogram.filters import Command
+from core.slots import BulkTemplate
 from handlers.states import admin
-from handlers.common import show_menu
+from handlers.staff_ports import StaffPorts
+from messenger.keyboards import keyboards
+from messenger.staff_view import render
+from services.slot_service import SlotService
+from services.user_service import UserService
+from services.results import Codes
+
+logger = logging.getLogger(__name__)
+MAX_UPLOAD = 10 * 1024 * 1024
 
 
-def create_router():
+class UploadBuffer(io.BytesIO):
+    def write(self, value):
+        if self.tell() + len(value) > MAX_UPLOAD:
+            raise ValueError("upload too large")
+        return super().write(value)
+
+
+def bulk_template(text, actor_id):
+    parts = [p.strip() for p in text.split(";")]
+    if len(parts) != 7:
+        raise ValueError()
+    sid, first, last, start, end, duration, weekdays = parts
+    first, last = date.fromisoformat(first), date.fromisoformat(last)
+    days = tuple(sorted(set(int(d.strip()) - 1 for d in weekdays.split(","))))
+    # Ограничиваем размер пользовательского ввода, генерация и пересечения — сервис Кирилла.
+    if int(sid) <= 0 or not 0 < int(duration) <= 1440 or not 0 <= (last-first).days <= 366 or any(d not in range(7) for d in days):
+        raise ValueError()
+    start, end = time.fromisoformat(start), time.fromisoformat(end)
+    if start.tzinfo or end.tzinfo or start >= end:
+        raise ValueError()
+    return BulkTemplate(int(sid), first, last, start, end, int(duration), days, created_by=actor_id)
+
+
+def create_router(ports=None):
+    ports = ports if ports is not None else StaffPorts()
     router = Router(name="admin")
     router.message.filter(F.from_user.id.func(is_admin))
     router.callback_query.filter(F.from_user.id.func(is_admin))
 
-    @router.callback_query(F.data == "admin:upload")
-    async def upload(callback: CallbackQuery, state):
-        await state.set_state(admin.upload)
+    @router.message(Command("admins"))
+    @router.callback_query(F.data == "admin:users")
+    async def admins(event, state):
+        await state.clear()
+        if isinstance(event, CallbackQuery):
+            await event.answer()
+        actor = UserService.get_by_messenger_id(event.from_user.id)["id"]
+        rows = ports.list_admins(actor)
+        target = event.message if isinstance(event, CallbackQuery) else event
+        await target.answer(render("admins") + "\n" + ("\n".join(render("admin_row", r) for r in rows) or render("empty")))
+
+    @router.callback_query(F.data.in_({"admin:upload", "admin:create_slots"}))
+    async def begin(callback, state):
         await callback.answer()
-        await callback.message.answer("Отправьте файл")
+        await state.clear()
+        upload = callback.data == "admin:upload"
+        await state.set_state(admin.upload if upload else admin.bulk_create)
+        await callback.message.answer(render("upload" if upload else "bulk"), reply_markup=keyboards.staff_back())
 
     @router.message(admin.upload, F.document)
-    async def document(message: Message, state):
-        await show_menu(message, state, "ЗАГЛУШКА: обработка файла Васко/Кириллом не подключена")
+    async def document(message, state, adapter):
+        document = message.document
+        if document.file_size and document.file_size > MAX_UPLOAD:
+            await message.answer(render(Codes.INVALID))
+            return
+        await state.clear()  # Повторная доставка документа не выполняет импорт второй раз.
+        try:
+            with UploadBuffer() as buffer:
+                await adapter.bot.download(document.file_id, destination=buffer)
+                actor = UserService.get_by_messenger_id(message.from_user.id)["id"]
+                # ЗАГЛУШКА владельца импорта: не выбираем формат и не разбираем файл за него.
+                result = ports.import_lists(actor, document.file_name, buffer.getvalue())
+            await message.answer(render(result.code, result.data))
+        except NotImplementedError:
+            await message.answer(render("unavailable"))
+        except Exception:
+            logger.exception("upload failed")
+            await message.answer(render(Codes.UPLOAD_FAILED))
 
     @router.message(admin.upload)
-    async def wait_file(message: Message):
-        await message.answer("Отправьте файл")
+    async def wait_file(message):
+        await message.answer(render("upload"))
 
-    @router.callback_query(F.data == "admin:create_slots")
-    async def bulk(callback: CallbackQuery, state):
-        await state.set_state(admin.bulk_create)
-        await callback.answer()
-        await callback.message.answer("Отправьте параметры слотов (обработка — заглушка недели 3)")
+    @router.message(admin.bulk_create, F.text)
+    async def bulk(message, state):
+        actor = UserService.get_by_messenger_id(message.from_user.id)["id"]
+        try:
+            template = bulk_template(message.text, actor)
+        except (ValueError, OverflowError):
+            await message.answer(render(Codes.INVALID))
+            return
+        await state.clear()
+        results = SlotService.bulk_create(template)
+        created = sum(r.code == Codes.OK for r in results)
+        await message.answer(render("bulk_result", {"created": created, "total": len(results)}))
+        for result in results:
+            if result.code != Codes.OK:
+                # CONFLICT пока отсутствует в render Васко: не вводим свой бизнес-код/текст.
+                await message.answer(render(result.code, result.data))
 
     @router.message(admin.bulk_create)
-    async def bulk_data(message: Message, state):
-        await show_menu(message, state, "ЗАГЛУШКА недели 3: создание слотов не подключено")
+    async def bulk_text(message):
+        await message.answer(render("bulk"))
 
-    @router.callback_query(F.data.in_({"admin:reports", "admin:users"}))
-    async def stub(callback: CallbackQuery, state):
+    @router.callback_query(F.data == "admin:reports")
+    async def reports(callback, state):
         await state.clear()
-        await callback.answer("ЗАГЛУШКА недели 3")
+        await callback.answer()
+        # ЗАГЛУШКА: API отчётов команды пока не определён.
+        await callback.message.answer(render("unavailable"))
 
     return router
 
 
 def is_admin(user_id):
-    from services.user_service import UserService
     user = UserService.get_by_messenger_id(user_id)
     return bool(user and user.get("role") == "admin")

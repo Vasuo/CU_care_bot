@@ -223,6 +223,17 @@ class Keyboards:
             [at.InlineKeyboardButton(text=text, callback_data=data)] for text, data in
             buttons + [("В главное меню", Callback.MENU_BACK)]])
 
+    def staff_back(self):
+        return self._buttons([])
+
+    def staff_slots(self, slots):
+        buttons = [("Создать слот", "staff:create")]
+        for slot in slots:
+            if slot["status"] == "free":
+                buttons.extend([(f"Изменить №{slot['id']}", f"staff:edit:{slot['id']}"),
+                                (f"Удалить №{slot['id']}", f"staff:delete:{slot['id']}")])
+        return self._buttons(buttons)
+
     # ---------------- админ ----------------
 
     def admin_keyboard(self) -> Any:

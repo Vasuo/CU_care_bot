@@ -22,7 +22,7 @@ python app.py
 python -B run_tests.py -v
 ```
 
-Сейчас: **62 теста OK** (UI, сервисы, репозитории, scheduler).
+Набор проверяет UI, сервисы, репозитории и scheduler; запускается только через `run_tests.py`.
 CI: `.github/workflows/tests.yml`.
 
 ## Структура
@@ -37,7 +37,9 @@ CI: `.github/workflows/tests.yml`.
 - `schema.sql` (корень) — копия `db/schema.sql` для тестов.
 - `tests/` — unittest: UI, сервисы, репозитории, scheduler.
 
-## Зоны ответственности (CONTRACT.md)
+## Зоны ответственности
+
+Локальный источник соглашений команды — `project_rules/CONTRACT.md`. Папка правил не публикуется в Git.
 
 - **Васко** — конфиг, `UserService`, `guard`, `BookingService`, `Result`/`render`, `db/database.py`, `db/repo_users.py`.
 - **Кирилл** — `SlotService`, `WaitlistService`, `scheduler_service.py`, тесты.
@@ -69,55 +71,27 @@ CI: `.github/workflows/tests.yml`.
 - **Васко:** `TestService` и рабочий `StudentPorts` (`start_test`, `answer_test`, `list_bookings`, `set_notified`, `list_queue`, `queue_candidates`). Без них экраны студента в бою показывают «ожидает подключения».
 - **Иван:** `ListService` — CSV: парсер, валидация, apply, `upload_log`, `uploads/`.
 - **Кирилл:** реальные джобы в `scheduler.register_defaults` (напоминания, таймауты, закрытие за час); `SlotService.close` — async `notify`.
-- **Вова:** admin-сценарии (upload, bulk_create, отчёты, `/admins`) — каркас.
+- **Вова:** подключить недостающие сервисные API списка слотов, определения специалиста, импорта и списка администраторов. UI недели 3 готов к подключению через явно помеченные заглушки `StaffPorts`; отчёты остаются заглушкой.
 - **Лев:** `CorporateAdapter` (вне v1).
+
+## Сценарии персонала (неделя 3)
+
+- Специалист: список, создание, редактирование и удаление своих слотов.
+- Администратор: шаблон массового создания, получение файла до 10 МБ, `/admins`.
+- Сервисы выполняют бизнес-операции; handlers проверяют роль, принадлежность
+  слота, формат ввода и состояние сценария. Повторные события сериализованы.
+- `handlers/staff_ports.py` содержит неподключённые сервисные API. В рабочем
+  запуске соответствующие экраны сообщают о недоступной зависимости.
+- Импорт не разбирается в handler: сервис получает имя файла и bytes.
+  Изменение прав администраторов не реализуется; `/admins` предназначен для чтения.
+- Код бизнес-отказа `CONFLICT` уже используется сервисом массового создания,
+  но пока не имеет текста в render команды; его отображение ждёт согласования
+  с владельцем `services/results.py`.
 
 ## Документы
 
-- `CONTRACT.md` — зоны, сигнатуры, правила.
-- `STUDENT_WORKFLOWS.md` — сценарии студента и ожидаемые API (`StudentPorts`).
-- `.env.example` — переменные окружения.
+Задания, правила работы и контракты находятся в локальной папке `project_rules/`.
+Её содержимое не коммитится и не отправляется на GitHub. Ссылки на эти локальные
+документы не используются как ссылки на файлы репозитория.
 
-## Недели 2–3: импорт списков и отчёты
-
-### Импорт CSV (неделя 2)
-
-Модуль `core.lists.ListService` разбирает и проверяет CSV с колонками
-`full_name,course,stream,role,messenger_id`, обновляет пользователей и связанные
-профили специалистов/администраторов в одной транзакции, пишет запись в
-`upload_log` и маскированное событие в `action_log`. В `uploads/` сохраняются
-три последних загруженных CSV.
-
-Пример инициализации:
-
-```python
-from db.repo_users import RepoUsers
-from db.repo_specialists import SpecialistRepository
-from db.repo_logs import RepoLogs
-from core.lists import ListService
-
-users = RepoUsers(db_path)
-specialists = SpecialistRepository(db_path)
-logs = RepoLogs(db_path)
-service = ListService(users, specialists, logs, "uploads")
-rows = service.parse("users.csv")
-validation = service.validate(rows)
-result = service.apply(rows)
-```
-
-Повторяющиеся `messenger_id` внутри одного файла обрабатываются по правилу
-last-wins. Пользователи, отсутствующие в корректных строках импорта,
-деактивируются; если в файле нет ни одной корректной строки, существующие
-учётные записи не деактивируются.
-
-### Отчёты (неделя 3)
-
-`core.reports.ReportService` формирует четыре отчёта: `attendance`,
-`slot_load`, `queue_length`, `cancellations`. Методы принимают включительный
-период `YYYY-MM-DD` и по умолчанию экспортируют CSV в каталог `reports/`.
-Для отключения экспорта передайте `export=False`.
-
-Отчёт `queue_length` является текущим срезом: текущая схема БД не хранит
-исторические измерения длины очереди. Отчёт `cancellations` строится по событиям
-отмены в `action_log`; для записи события используйте
-`RepoLogs.log_cancellation(actor_id, booking_id, reason)`.
+- `.env.example` — пример переменных окружения.
