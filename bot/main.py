@@ -24,13 +24,14 @@ def create_adapter():
     return TelegramAdapter(settings.BOT_TOKEN)
 
 
-def create_dispatcher(adapter, deps=None, student_ports=None):
+def create_dispatcher(adapter, deps=None, student_ports=None, staff_ports=None):
     dp = Dispatcher(storage=MemoryStorage(), adapter=adapter)
     middleware = common.ActionMiddleware()
     dp.message.outer_middleware(middleware)
     dp.callback_query.outer_middleware(middleware)
     for module in (common, student, specialist, admin):
-        dp.include_router(module.create_router(student_ports) if module is student else module.create_router())
+        ports = student_ports if module is student else staff_ports
+        dp.include_router(module.create_router() if module is common else module.create_router(ports))
     dp.include_router(common.create_fallback_router())
     scheduler = create_scheduler(settings.BOT_TOKEN, deps=deps)
     dp.startup.register(scheduler.start)

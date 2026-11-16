@@ -72,9 +72,11 @@ async def show_menu(event, state, text="Выберите действие:"):
         await target.answer(text, reply_markup=keyboards.main_menu(user["role"]))
 
 
-def event_action(event, state_name=None):
+def event_action(event, state_name=None, state_data=None):
     """Имена действий — из существующей матрицы guard Васко."""
     value = (event.data or "") if isinstance(event, CallbackQuery) else (event.text or "")
+    if isinstance(event, Message) and value.startswith("/admins@"):
+        value = value.split("@", 1)[0]
     exact = {
         "Записаться": "test_start", "menu:book": "test_start", "action:start_test": "test_start",
         "action:skip_test": "test_skip", "Мои записи": "my_bookings", "menu:my_bookings": "my_bookings",
@@ -84,16 +86,20 @@ def event_action(event, state_name=None):
     }
     if value in exact:
         return exact[value]
-    for prefix, action in (("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:retry:", "book"),
+    for prefix, action in (("staff:create", "slot_create"), ("staff:edit:", "slot_edit"),
+                           ("staff:delete:", "slot_delete"), ("staff:slots", "slot_edit"),
+                           ("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:retry:", "book"),
                            ("queue:join:", "queue_join"), ("queue:leave", "queue_leave"),
                            ("filter:", "book"), ("page:", "book"),
                            ("slot:select:", "book"), ("comment:", "book")):
         if isinstance(event, CallbackQuery) and value.startswith(prefix):
             return action
     if not isinstance(event, CallbackQuery):
+        if state_name == "specialist:slot_form":
+            return "slot_create" if (state_data or {}).get("operation") == "create" else "slot_edit"
         return {"student:comment": "book", "student:test": "test_start",
                 "student:filters": "book", "admin:upload": "upload_lists",
-                "admin:bulk_create": "bulk_create"}.get(state_name)
+                "admin:bulk_create": "bulk_create", "specialist:slot_form": "slot_edit"}.get(state_name)
     return None
 
 
@@ -105,7 +111,7 @@ class ActionMiddleware(BaseMiddleware):
 
     async def __call__(self, handler, event, data):
         try:
-            if not await guard(event.from_user.id, event_action(event, await data["state"].get_state())):
+            if not await guard(event.from_user.id, event_action(event, await data["state"].get_state(), await data["state"].get_data())):
                 if isinstance(event, CallbackQuery):
                     await event.answer(render(Codes.ACCESS_DENIED), show_alert=True)
                 else:
@@ -120,6 +126,9 @@ class ActionMiddleware(BaseMiddleware):
             user_id = event.from_user.id
             async with self.locks[user_id]:
                 state = data["state"]
+                # FSM middleware мог прочитать raw_state до ожидания блокировки.
+                # Фильтры второго события должны видеть результат первого.
+                data["raw_state"] = await state.get_state()
                 command = (next(iter((event.text or "").split(maxsplit=1)), "").split("@")[0]
                            if isinstance(event, Message) else "")
                 if user_id not in self.sessions:

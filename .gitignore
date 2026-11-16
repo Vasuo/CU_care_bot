@@ -9,6 +9,7 @@ data/
 uploads/
 run_log.txt
 my_tasks.txt
+/project_rules/
 project_idea.txt
 .venv/
 .env.*
