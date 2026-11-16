@@ -3,7 +3,7 @@
 Прототип: запись студентов к наставникам и психологам через Telegram-бота.
 Python 3.11+, aiogram 3.x, SQLite (WAL), unittest.
 
-## Быстрый старт
+## Быстрый старт (локально)
 
 ```cmd
 python -m venv .venv
@@ -16,82 +16,111 @@ python app.py
 Заполни `.env` (`BOT_TOKEN`, `ADMIN_SEED_IDS`) — пример в `.env.example`.
 Без настоящего токена запуск завершится понятным сообщением.
 
+Демо-данные (1 наставник, 1 психолог, 1 студент, 70 слотов на 7 дней):
+
+```cmd
+python -m scripts.seed_demo
+```
+
+Сид идемпотентен, `BOT_TOKEN` ему не нужен — только `DB_PATH` (по умолчанию `data/bot.db`).
+
 ## Проверка
 
 ```cmd
 python -B run_tests.py -v
 ```
 
-Набор проверяет UI, сервисы, репозитории и scheduler; запускается только через `run_tests.py`.
+Набор проверяет UI, сервисы, репозитории, scheduler и интеграцию `offer_next` на реальном SQLite.
 CI: `.github/workflows/tests.yml`.
 
 ## Структура
 
 - `app.py` — точка запуска.
 - `bot/main.py` — сборка Dispatcher, DI сервисов, `init_db`, `seed_admins`.
-- `handlers/` — `common`, `student`, `specialist`, `admin`, `student_ports`.
-- `messenger/` — `adapters` (Telegram / Corporate), `keyboards`, `student_view`.
+- `handlers/` — `common`, `student`, `specialist`, `admin`, `student_ports`, `staff_ports`.
+- `messenger/` — `adapters` (Telegram / Corporate), `keyboards`, `student_view`, `staff_view`.
 - `services/` — `settings`, `results`, `user/booking/slot/waitlist`, `scheduler`.
-- `core/` — модели и enum'ы.
+- `core/` — модели и доменные сервисы (`slots`, `waitlist`, `lists`, `reports`).
 - `db/` — `database.py`, `schema.sql`, `repo_*`, `seed_admin.py`.
-- `schema.sql` (корень) — копия `db/schema.sql` для тестов.
-- `tests/` — unittest: UI, сервисы, репозитории, scheduler.
+- `scripts/seed_demo.py` — демо-сид.
+- `tests/` — unittest: UI, сервисы, репозитории, scheduler, интеграция.
 
 ## Зоны ответственности
 
-Локальный источник соглашений команды — `project_rules/CONTRACT.md`. Папка правил не публикуется в Git.
+Локальный источник соглашений — `project_rules/CONTRACT.md` (не публикуется).
 
 - **Васко** — конфиг, `UserService`, `guard`, `BookingService`, `Result`/`render`, `db/database.py`, `db/repo_users.py`.
 - **Кирилл** — `SlotService`, `WaitlistService`, `scheduler_service.py`, тесты.
 - **Иван** — схема, `repo_slots/bookings/waitlist/logs`, `seed_admin`.
-- **Лев** — `CorporateAdapter` (пока заглушка, вне v1).
-- **Вова** — `bot/main.py`, `TelegramAdapter`, `keyboards`, `handlers/*`, UI студента.
+- **Лев** — `CorporateAdapter` (заглушка, вне v1).
+- **Вова** — `bot/main.py`, `TelegramAdapter`, `keyboards`, `handlers/*`, UI.
 
 ## Что готово
 
-**H1:**
-- скелет, модели, конфиг;
-- `UserService`, `guard`, `Result`/`render`, `Database`;
-- репозитории Ивана, схема с индексами, `seed_admins`, `init_db`;
-- каркас aiogram, меню по ролям, восстановление сессии;
-- CI.
+- Схема БД: 9 таблиц + 5 индексов, `CHECK`, `created_at/updated_at`.
+- Репозитории, `seed_admin`, `init_db`.
+- Сервисы: `UserService`, `BookingService`, `SlotService` (включая async `close` с каскадом и уведомлениями), `WaitlistService` (включая атомарный `offer_next` с `BEGIN IMMEDIATE`).
+- Handlers всех ролей, FSM, `guard` + `ACTION_ROLES`, middleware сериализации и восстановления сессии.
+- Адаптеры: `TelegramAdapter` (рабочий), `CorporateAdapter` (заглушка).
+- Scheduler-каркас (`services/scheduler_service.py`) — задачи пока логи-заглушки.
+- Демо-сид `scripts/seed_demo.py`.
+- Тесты: 98 unittest, включая интеграционный `test_repo_waitlist_integration.py` на реальном SQLite.
 
-**H2 (UI):**
-- тест-опрос (UI) → фильтры → слоты с пагинацией → комментарий → запись;
-- «Мои записи»: отмена, повтор, `resend_if_not_notified`;
-- «Очередь»: join/leave, позиция.
+## Что осталось (P1/P2)
 
-**H2 (сервисы):**
-- `BookingService` — book/cancel/confirm/decline/notified, `release` при сбое;
-- `SlotService` — create/list/close с каскадом;
-- `WaitlistService` — join/leave/offer_next/expire/position.
+- **`TestService`** — тест-опрос 4–5 вопросов (UI есть, бизнеса нет).
+- **Реальные задачи scheduler** (`remind_day_before`, `expire_unconfirmed`, `offer_timeout`, `close_before_hour`).
+- **`ListService`** подключить к `StaffPorts.import_lists` (сейчас `NotImplementedError`).
+- **`ReportService`** подключить к `admin:reports` (сейчас заглушка).
+- **`StudentPorts`**: `start_test`, `answer_test`, `list_bookings`, `set_notified`, `list_queue`, `queue_candidates` — `NotImplementedError`.
+- **`StaffPorts`**: `specialist_id`, `list_slots`, `import_lists`, `list_admins` — `NotImplementedError`.
+- **`SlotService.init`** не принимает `adapter` — уведомления при `close` в проде пока не уходят (P1, B6).
+- Рефакторинг: `core/lists.py` импортирует `db.*`; два стиля БД; синглтоны вместо DI; дубли `render`; `ACTION_ROLES["menu:queue"]` семантически неверен; ленивый импорт `WaitlistService` в `SlotService.close`.
 
-## Что осталось
+## Деплой (VPS, Ubuntu)
 
-- **Васко:** `TestService` и рабочий `StudentPorts` (`start_test`, `answer_test`, `list_bookings`, `set_notified`, `list_queue`, `queue_candidates`). Без них экраны студента в бою показывают «ожидает подключения».
-- **Иван:** `ListService` — CSV: парсер, валидация, apply, `upload_log`, `uploads/`.
-- **Кирилл:** реальные джобы в `scheduler.register_defaults` (напоминания, таймауты, закрытие за час); `SlotService.close` — async `notify`.
-- **Вова:** подключить недостающие сервисные API списка слотов, определения специалиста, импорта и списка администраторов. UI недели 3 готов к подключению через явно помеченные заглушки `StaffPorts`; отчёты остаются заглушкой.
-- **Лев:** `CorporateAdapter` (вне v1).
+1. `apt update && apt install -y python3-venv git`
+2. `mkdir -p /opt/project/data`
+3. С локальной машины: `scp -r CU_care_bot/* root@IP:/opt/project/`
+4. `cd /opt/project && python3 -m venv venv && venv/bin/pip install -r requirements.txt`
+5. `/etc/tgbot.env`:
+   ```
+   BOT_TOKEN=...
+   DB_PATH=/opt/project/data/bot.db
+   ADMIN_SEED_IDS=...
+   TZ=Europe/Moscow
+   ```
+6. `DB_PATH=/opt/project/data/bot.db venv/bin/python -m scripts.seed_demo`
+7. `/etc/systemd/system/tgbot.service`:
+   ```ini
+   [Unit]
+   Description=CU Care Bot
+   After=network.target
 
-## Сценарии персонала (неделя 3)
+   [Service]
+   WorkingDirectory=/opt/project
+   ExecStart=/opt/project/venv/bin/python app.py
+   EnvironmentFile=/etc/tgbot.env
+   Restart=always
+   RestartSec=5
 
-- Специалист: список, создание, редактирование и удаление своих слотов.
-- Администратор: шаблон массового создания, получение файла до 10 МБ, `/admins`.
-- Сервисы выполняют бизнес-операции; handlers проверяют роль, принадлежность
-  слота, формат ввода и состояние сценария. Повторные события сериализованы.
-- `handlers/staff_ports.py` содержит неподключённые сервисные API. В рабочем
-  запуске соответствующие экраны сообщают о недоступной зависимости.
-- Импорт не разбирается в handler: сервис получает имя файла и bytes.
-  Изменение прав администраторов не реализуется; `/admins` предназначен для чтения.
-- Код бизнес-отказа `CONFLICT` уже используется сервисом массового создания,
-  но пока не имеет текста в render команды; его отображение ждёт согласования
-  с владельцем `services/results.py`.
+   [Install]
+   WantedBy=multi-user.target
+   ```
+8. `systemctl daemon-reload && systemctl enable --now tgbot`
+9. `journalctl -u tgbot -f`
+
+**Важно:** `DB_PATH` — абсолютный путь. Относительный (`data/bot.db`) при systemd создаст БД не там.
+
+## Smoke-чеклист в Telegram
+
+1. `/start` → меню.
+2. «Записаться» → «Пропустить» → фильтры → «Применить» → слоты из сида.
+3. Слот → «Без комментария» → «Вы записаны».
+4. «Мои записи» → запись видна.
+5. Очередь: студент A занял слот → студент B встал в очередь → A отменил → B получил оффер.
 
 ## Документы
 
-Задания, правила работы и контракты находятся в локальной папке `project_rules/`.
-Её содержимое не коммитится и не отправляется на GitHub. Ссылки на эти локальные
-документы не используются как ссылки на файлы репозитория.
-
-- `.env.example` — пример переменных окружения.
+Задания, правила работы и контракты — в локальной `project_rules/` (не коммитится).
+`.env.example` — пример переменных окружения.
