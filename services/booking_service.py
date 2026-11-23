@@ -76,6 +76,8 @@ class _Service:
         ok = self.repo_bookings.update_status(booking_id, "cancelled")
         if not ok:
             return Result(Codes.NOT_FOUND, {"booking_id": booking_id})
+        # Отменённая бронь возвращает слот в пул свободных, иначе offer_next по нему не сработает.
+        self.repo_slots.release(row["slot_id"])
         return Result(Codes.OK, {"booking_id": booking_id})
 
     def mark_reminded(self, booking_id: int) -> Result:
@@ -86,6 +88,8 @@ class _Service:
         touched: list[int] = []
         for b in self.repo_bookings.list_unconfirmed_before(deadline):
             if self.repo_bookings.update_status(b["id"], "cancelled"):
+                # Слот истёкшей брони возвращается в пул свободных.
+                self.repo_slots.release(int(b["slot_id"]))
                 touched.append(int(b["student_id"]))
         return touched
 
@@ -95,8 +99,14 @@ class _Service:
         return Result(Codes.OK if ok else Codes.NOT_FOUND, {"booking_id": booking_id})
 
     def decline(self, booking_id: int) -> Result:
+        row = self.repo_bookings.get_by_id(booking_id) if hasattr(self.repo_bookings, "get_by_id") else None
         ok = self.repo_bookings.update_status(booking_id, "cancelled")
-        return Result(Codes.OK if ok else Codes.NOT_FOUND, {"booking_id": booking_id})
+        if not ok:
+            return Result(Codes.NOT_FOUND, {"booking_id": booking_id})
+        # Отказ специалиста тоже возвращает слот в пул свободных.
+        if row is not None:
+            self.repo_slots.release(int(row["slot_id"]))
+        return Result(Codes.OK, {"booking_id": booking_id})
 
     # --- cancel_by_slot ---
     def cancel_by_slot(self, slot_id: int) -> list[int]:

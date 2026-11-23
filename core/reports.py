@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import csv
 import json
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
-
-from db.database import connection as get_connection
+from typing import Any, Callable, Iterable
 
 
 @dataclass(frozen=True)
@@ -54,8 +53,9 @@ class ReportService:
         ),
     }
 
-    def __init__(self, db_path: str | None = None, reports_dir: str | Path = "reports"):
-        self.db_path = db_path
+    def __init__(self, conn_factory: Callable[[], AbstractContextManager] | None = None,
+                 reports_dir: str | Path = "reports"):
+        self.conn_factory = conn_factory
         self.reports_dir = Path(reports_dir)
 
     @staticmethod
@@ -114,7 +114,7 @@ class ReportService:
             GROUP BY substr(s.start_at,1,10), sp.id, u.full_name, sp.type
             ORDER BY date, specialist
         """
-        with get_connection(self.db_path) as conn:
+        with self.conn_factory() as conn:
             rows = [dict(r) for r in conn.execute(sql, (start, end)).fetchall()]
         for row in rows:
             denominator = row["attended"] + row["no_show"]
@@ -149,7 +149,7 @@ class ReportService:
             GROUP BY sp.id, u.full_name
             ORDER BY specialist
         """
-        with get_connection(self.db_path) as conn:
+        with self.conn_factory() as conn:
             rows = [dict(r) for r in conn.execute(sql, (start, end, start, end)).fetchall()]
         for row in rows:
             row["load_percent"] = round(row["occupied"] * 100 / row["total_slots"], 1) if row["total_slots"] else 0.0
@@ -195,7 +195,7 @@ class ReportService:
             GROUP BY date, specialist_type
             ORDER BY date, slot_or_segment
         """
-        with get_connection(self.db_path) as conn:
+        with self.conn_factory() as conn:
             rows = [dict(r) for r in conn.execute(sql, (start, end)).fetchall()]
         current_total = sum(r["average_length"] for r in rows)
         refusals = sum(r["refusals"] for r in rows)
@@ -251,7 +251,7 @@ class ReportService:
               AND lower(COALESCE(l.entity,'')) IN ('booking','bookings')
             ORDER BY l.created_at, l.id
         """
-        with get_connection(self.db_path) as conn:
+        with self.conn_factory() as conn:
             source_rows = [dict(r) for r in conn.execute(sql, (start, end)).fetchall()]
         grouped: dict[tuple[str, str], int] = {}
         for source in source_rows:
