@@ -17,3 +17,6 @@ project_idea.txt
 *.db-*
 reports/
 .pytest_cache/
+
+# Local instructions and project notes
+/AGENT.md
