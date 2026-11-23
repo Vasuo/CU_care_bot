@@ -3,7 +3,7 @@ import io
 import logging
 from datetime import date, time
 from aiogram import F, Router
-from aiogram.types import CallbackQuery
+from aiogram.types import CallbackQuery, FSInputFile
 from aiogram.filters import Command
 from core.slots import BulkTemplate
 from handlers.states import admin
@@ -116,8 +116,52 @@ def create_router(ports=None):
     async def reports(callback, state):
         await state.clear()
         await callback.answer()
-        # ЗАГЛУШКА: API отчётов команды пока не определён.
-        await callback.message.answer(render("unavailable"))
+        await state.set_state(admin.report)
+        await callback.message.answer(render("report_prompt"), reply_markup=keyboards.report_types())
+
+    @router.callback_query(admin.report, F.data.startswith("admin:report:"))
+    async def choose_report(callback, state):
+        await callback.answer()
+        kind = callback.data.split(":")[-1]
+        if kind not in {"attendance", "slot_load", "queue_length", "cancellations"}:
+            await callback.message.answer(render(Codes.INVALID))
+            return
+        await state.set_data({"report_kind": kind})
+        await callback.message.answer(render("report_period"), reply_markup=keyboards.staff_back())
+
+    @router.message(admin.report, F.text)
+    async def report_input(message, state):
+        parts = message.text.split()
+        kind = (await state.get_data()).get("report_kind")
+        if kind and len(parts) == 2:
+            parts.insert(0, kind)
+        if len(parts) != 3 or parts[0] not in {"attendance", "slot_load", "queue_length", "cancellations"}:
+            await message.answer(render(Codes.INVALID))
+            return
+        try:
+            start, end = date.fromisoformat(parts[1]), date.fromisoformat(parts[2])
+            if start > end:
+                raise ValueError()
+        except ValueError:
+            await message.answer(render(Codes.INVALID))
+            return
+        actor = UserService.get_by_messenger_id(message.from_user.id)["id"]
+        try:
+            result = ports.build_report(actor, parts[0], start, end)
+        except NotImplementedError:
+            await message.answer(render("unavailable"))
+            return
+        await state.clear()
+        if result.code != Codes.OK:
+            await message.answer(render(result.code, result.data))
+            return
+        await message.answer(result.data["summary"])
+        if result.data.get("csv_path"):
+            await message.answer_document(FSInputFile(result.data["csv_path"]))
+
+    @router.message(admin.report)
+    async def report_needs_text(message):
+        await message.answer(render("report_prompt"), reply_markup=keyboards.report_types())
 
     return router
 

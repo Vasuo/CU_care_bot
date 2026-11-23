@@ -86,7 +86,7 @@ def event_action(event, state_name=None, state_data=None):
     }
     if value in exact:
         return exact[value]
-    for prefix, action in (("staff:create", "slot_create"), ("staff:edit:", "slot_edit"),
+    for prefix, action in (("admin:report:", "reports"), ("staff:create", "slot_create"), ("staff:edit:", "slot_edit"),
                            ("staff:delete:", "slot_delete"), ("staff:slots", "slot_edit"),
                            ("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:retry:", "book"),
                            ("queue:join:", "queue_join"), ("queue:leave", "queue_leave"),
@@ -99,7 +99,8 @@ def event_action(event, state_name=None, state_data=None):
             return "slot_create" if (state_data or {}).get("operation") == "create" else "slot_edit"
         return {"student:comment": "book", "student:test": "test_start",
                 "student:filters": "book", "admin:upload": "upload_lists",
-                "admin:bulk_create": "bulk_create", "specialist:slot_form": "slot_edit"}.get(state_name)
+                "admin:bulk_create": "bulk_create", "admin:report": "reports",
+                "specialist:slot_form": "slot_edit"}.get(state_name)
     return None
 
 
@@ -120,7 +121,8 @@ class ActionMiddleware(BaseMiddleware):
             adapter = data["adapter"]
             # Подтверждение обрабатываем до блокировки: ask_confirm ждёт этот callback.
             if isinstance(event, CallbackQuery) and (event.data or "").startswith("confirm:") and event.data != "confirm:back":
-                resolved = adapter.resolve_confirm(event)
+                resolve = getattr(adapter, "resolve_confirm", None)
+                resolved = resolve(event) if resolve else False
                 await event.answer("Ответ принят" if resolved else "Подтверждение устарело")
                 return
             user_id = event.from_user.id

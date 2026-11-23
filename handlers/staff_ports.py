@@ -2,6 +2,10 @@
 Не реализуем чужие сервисы и не обращаемся к репозиториям из handlers.
 """
 class StaffPorts:
+    def build_report(self, actor_id, kind, start, end):
+        # Подключается готовый ReportService; без него — явная зависимость.
+        raise NotImplementedError("Сервис отчётов не подключён")
+
     def specialist_id(self, user_id):
         # ЗАГЛУШКА Васко/Кирилла: users.id -> specialists.id (это разные id).
         raise NotImplementedError("Нужен сервис определения специалиста")

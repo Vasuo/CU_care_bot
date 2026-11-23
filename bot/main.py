@@ -1,6 +1,7 @@
 """Запуск Telegram-бота, часть Вовы за неделю 1."""
 import asyncio
 import sys
+import os
 
 from aiogram import Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -17,7 +18,8 @@ logger = get_logger("cunitar.main")
 
 def create_adapter():
     if settings.MESSENGER == "corporate":
-        return CorporateAdapter()
+        return CorporateAdapter(corp_url=os.environ.get("CORP_URL", ""),
+                                corp_token=os.environ.get("CORP_TOKEN", ""))
     if settings.MESSENGER != "telegram":
         raise ValueError(f"Неизвестный MESSENGER: {settings.MESSENGER}")
     if not settings.BOT_TOKEN or settings.BOT_TOKEN == "0000000000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA":
@@ -26,6 +28,11 @@ def create_adapter():
 
 
 def create_dispatcher(adapter, deps=None, student_ports=None, staff_ports=None):
+    if deps:
+        if student_ports is None:
+            student_ports = deps.get("student_ports")
+        if staff_ports is None:
+            staff_ports = deps.get("staff_ports")
     dp = Dispatcher(storage=MemoryStorage(), adapter=adapter)
     middleware = common.ActionMiddleware()
     dp.message.outer_middleware(middleware)
@@ -77,6 +84,19 @@ def _init_services(adapter):
                          offer_timeout_min=config.OFFER_TIMEOUT_MIN,
                          repo_bookings=repo_bookings)
 
+    from bot.port_bindings import ConnectedStaffPorts, ConnectedStudentPorts
+    from core.lists import ListService
+    from core.reports import ReportService
+    from db.repo_specialists import SpecialistRepository
+    from pathlib import Path
+
+    # Артефакты относятся к конкретной БД, а не к случайной рабочей директории.
+    data_dir = Path(config.DB_PATH).resolve().parent
+    staff_ports = ConnectedStaffPorts(
+        ListService(repo_users, SpecialistRepository(db), repo_logs, data_dir / "uploads"),
+        ReportService(config.DB_PATH, data_dir / "reports"),
+    )
+
     return {
         "database": db,
         "repo_users": repo_users,
@@ -90,6 +110,8 @@ def _init_services(adapter):
         "waitlist_service": WaitlistService,
         "adapter": adapter,
         "settings": config,
+        "student_ports": ConnectedStudentPorts(),
+        "staff_ports": staff_ports,
     }
 
 
@@ -98,12 +120,15 @@ async def main() -> int:
     dp = None
     try:
         adapter = create_adapter()
-        if isinstance(adapter, CorporateAdapter):
-            logger.warning("CorporateAdapter — заглушка Льва; корпоративный запуск ещё не подключён")
-            return 1
+        if isinstance(adapter, CorporateAdapter) and (not adapter.corp_url or not adapter.corp_token):
+            raise ValueError("Corporate transport requires CORP_URL and CORP_TOKEN")
         deps = _init_services(adapter)
         dp = create_dispatcher(adapter, deps=deps)
-        await dp.start_polling(adapter.bot, close_bot_session=False)
+        if isinstance(adapter, CorporateAdapter):
+            from bot.corporate_runtime import run_corporate
+            await run_corporate(dp, adapter)
+        else:
+            await dp.start_polling(adapter.bot, close_bot_session=False)
         return 0
     except Exception:
         logger.exception("Ошибка запуска бота")
@@ -111,7 +136,7 @@ async def main() -> int:
     finally:
         if dp:
             await dp.storage.close()
-        if isinstance(adapter, TelegramAdapter):
+        if adapter is not None:
             await adapter.close()
 
 
