@@ -1,6 +1,7 @@
 """CSV-импорт пользователей с валидацией, транзакцией и ротацией файлов."""
 from __future__ import annotations
 import csv
+import io
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,11 +60,21 @@ class ListService:
         self.db_path = getattr(repo_users, "db_path", None)
 
     def parse(self, file_path) -> list[Row]:
-        path = Path(file_path)
-        self._last_source_path = path
+        """Разобрать CSV из пути или bytes (UTF-8/UTF-8-BOM)."""
+        source = None
         try:
-            with path.open("r", encoding="utf-8-sig", newline="") as f:
-                reader = csv.DictReader(f)
+            if isinstance(file_path, (bytes, bytearray)):
+                raw_content = bytes(file_path)
+                source = io.StringIO(raw_content.decode("utf-8-sig"), newline="")
+                self._last_source_path = None
+                self._last_source_bytes = raw_content
+            else:
+                path = Path(file_path)
+                self._last_source_path = path
+                self._last_source_bytes = None
+                source = path.open("r", encoding="utf-8-sig", newline="")
+            with source as stream:
+                reader = csv.DictReader(stream)
                 if not reader.fieldnames:
                     raise InvalidCSVError("CSV пуст или отсутствует строка заголовков", 1)
                 missing = [c for c in REQUIRED_COLUMNS if c not in reader.fieldnames]
@@ -108,15 +119,17 @@ class ListService:
                 report.valid_rows.append(row)
         return report
 
-    def apply(self, rows: Iterable[Row]) -> UploadLog:
+    def apply(self, rows: Iterable[Row], filename: str | None = None) -> UploadLog:
         rows = list(rows)
         report = self.validate(rows)
         self.uploads_dir.mkdir(parents=True, exist_ok=True)
         source = getattr(self, "_last_source_path", None)
-        filename = Path(source).name if source else "users_upload.csv"
+        filename = Path(source).name if source else (Path(filename).name if filename else "users_upload.csv")
         destination = self.uploads_dir / filename
         if source and Path(source).resolve() != destination.resolve():
             shutil.copy2(source, destination)
+        elif getattr(self, "_last_source_bytes", None) is not None:
+            destination.write_bytes(self._last_source_bytes)
 
         added = updated = 0
         with get_connection(self.db_path) as conn:

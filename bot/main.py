@@ -52,6 +52,10 @@ def _init_services(adapter):
     from services.booking_service import BookingService
     from services.slot_service import SlotService
     from services.waitlist_service import WaitlistService
+    from core.lists import ListService
+    from core.reports import ReportService
+    from db.repo_specialists import SpecialistRepository
+    from handlers.staff_ports import StaffPorts
 
     # 1) инициализация схемы + индексов (идемпотентно)
     init_db(settings.DB_PATH)
@@ -67,6 +71,22 @@ def _init_services(adapter):
     repo_bookings = RepoBookings(db)
     repo_waitlist = RepoWaitlist(db)
     repo_logs = RepoLogs(db)
+    repo_specialists = SpecialistRepository(db)
+    list_service = ListService(
+        repo_users, repo_specialists, repo_logs,
+        uploads_dir="uploads",
+    )
+    report_service = ReportService(
+        db_path=settings.DB_PATH,
+        reports_dir="reports",
+    )
+    staff_ports = StaffPorts(
+        list_service=list_service,
+        report_service=report_service,
+        user_service=UserService,
+        repo_users=repo_users,
+        db_path=settings.DB_PATH,
+    )
 
     UserService.init(db)
     BookingService.init(repo_slots, repo_bookings,
@@ -83,6 +103,10 @@ def _init_services(adapter):
         "repo_bookings": repo_bookings,
         "repo_waitlist": repo_waitlist,
         "repo_logs": repo_logs,
+        "repo_specialists": repo_specialists,
+        "list_service": list_service,
+        "report_service": report_service,
+        "staff_ports": staff_ports,
         "user_service": UserService,
         "booking_service": BookingService,
         "slot_service": SlotService,
@@ -101,7 +125,7 @@ async def main() -> int:
             logger.warning("CorporateAdapter — заглушка Льва; корпоративный запуск ещё не подключён")
             return 1
         deps = _init_services(adapter)
-        dp = create_dispatcher(adapter, deps=deps)
+        dp = create_dispatcher(adapter, deps=deps, staff_ports=deps["staff_ports"])
         await dp.start_polling(adapter.bot, close_bot_session=False)
         return 0
     except Exception:
