@@ -47,7 +47,7 @@ def create_router(ports=None):
     router.message.filter(F.from_user.id.func(is_admin))
     router.callback_query.filter(F.from_user.id.func(is_admin))
 
-    @router.message(Command("admins"))
+    @router.message(Command("admins", ignore_mention=True))
     @router.callback_query(F.data == "admin:users")
     async def admins(event, state):
         await state.clear()
