@@ -124,3 +124,23 @@ CI: `.github/workflows/tests.yml`.
 
 Задания, правила работы и контракты — в локальной `project_rules/` (не коммитится).
 `.env.example` — пример переменных окружения.
+
+## Резервное копирование SQLite
+
+Ручной запуск: `python -m scripts.backup_db`.
+
+По умолчанию источник — `DB_PATH`, каталог — `backups/`, хранится 7 последних копий.
+Параметры можно изменить через `BACKUP_DIR` и `BACKUP_KEEP`.
+
+Пример cron на сервере (ежедневно в 03:00):
+```cron
+0 3 * * * cd /opt/project && /opt/project/venv/bin/python -m scripts.backup_db >> /var/log/cubot_backup.log 2>&1
+```
+
+В Docker каталог `backups/` необходимо подключить как постоянный volume:
+```yaml
+volumes:
+  - ./data:/app/data
+  - ./backups:/app/backups
+```
+Для восстановления остановите бота, сохраните текущую БД отдельно и замените файл `DB_PATH` проверенной резервной копией.
