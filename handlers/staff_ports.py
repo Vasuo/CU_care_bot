@@ -7,12 +7,11 @@ class StaffPorts:
         raise NotImplementedError("Сервис отчётов не подключён")
 
     def specialist_id(self, user_id):
-        # ЗАГЛУШКА Васко/Кирилла: users.id -> specialists.id (это разные id).
-        raise NotImplementedError("Нужен сервис определения специалиста")
+        # Реализовано в ConnectedStaffPorts; None означает отсутствие профиля.
+        raise NotImplementedError("Передайте ConnectedStaffPorts")
 
     def list_slots(self, specialist_id):
-        # ЗАГЛУШКА Кирилла: сервисный список всех своих слотов, включая booked/closed.
-        raise NotImplementedError("Нужен сервис списка слотов специалиста")
+        raise NotImplementedError("Передайте ConnectedStaffPorts")
 
     def import_lists(self, actor_id, filename, content):
         # ЗАГЛУШКА владельца импорта: формат, разбор, валидация и запись в БД.
@@ -20,5 +19,5 @@ class StaffPorts:
         raise NotImplementedError("Обработка файла списков не подключена")
 
     def list_admins(self, actor_id):
-        # ЗАГЛУШКА Васко: только чтение; изменение ролей не входит в текущую задачу.
+        # ЗАГЛУШКА Ивана: готовый провайдер подключается в ConnectedStaffPorts.
         raise NotImplementedError("Нужен сервис списка администраторов")

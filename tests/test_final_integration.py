@@ -61,8 +61,12 @@ class ServiceBindings(unittest.TestCase):
             slot_id: int = 2
             status: str = "waiting"
             position: int = 3
-        with patch("bot.port_bindings.WaitlistService.list_my", return_value=[Row()]) as query:
-            self.assertEqual(ConnectedStudentPorts().list_queue(17)[0]["position"], 3)
+        from db.repo_ui import UIRepository
+        repo = UIRepository(self.path)
+        with patch("bot.port_bindings.WaitlistService.list_my", return_value=[Row()]) as query, \
+                patch("bot.port_bindings.WaitlistService.my_position", return_value=3), \
+                patch.object(repo, "slot_details", return_value={"start_at": "2030-01-01T10:00:00Z"}):
+            self.assertEqual(ConnectedStudentPorts(repo).list_queue(17)[0]["position"], 3)
             query.assert_called_once_with(17)
 
 
@@ -124,4 +128,6 @@ class ReportUiIntegration(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await fixture.state(2).get_state())
         finally:
             await fixture.asyncTearDown()
-            fixture.doCleanups()
+            # Fixture is used outside unittest's runner, so IsolatedAsyncioTestCase
+            # cannot execute doCleanups() without its private asyncio runner.
+            fixture.free_slots.stop()

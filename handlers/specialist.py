@@ -33,6 +33,10 @@ def create_router(ports=None):
     async def show(event, state):
         await state.clear()
         _, sid = identity(event)
+        if sid is None:
+            target = event.message if isinstance(event, CallbackQuery) else event
+            await target.answer(render(Codes.FORBIDDEN))
+            return
         rows = ports.list_slots(sid)
         target = event.message if isinstance(event, CallbackQuery) else event
         await target.answer(render("slots") + "\n" + ("\n".join(render("slot", r) for r in rows) or render("empty")),
@@ -48,6 +52,10 @@ def create_router(ports=None):
     @router.callback_query(F.data == "staff:create")
     async def create(callback, state):
         await callback.answer()
+        if identity(callback)[1] is None:
+            await state.clear()
+            await callback.message.answer(render(Codes.FORBIDDEN))
+            return
         if await state.get_state():
             await callback.message.answer(render("busy"))
             return
@@ -60,6 +68,10 @@ def create_router(ports=None):
         await callback.answer()
         _, operation, value = callback.data.split(":")
         _, sid = identity(callback)
+        if sid is None:
+            await state.clear()
+            await callback.message.answer(render(Codes.FORBIDDEN))
+            return
         row = next((r for r in ports.list_slots(sid) if r["id"] == int(value) and r["specialist_id"] == sid), None)
         if row is None:
             await callback.message.answer(render(Codes.FORBIDDEN))
@@ -87,6 +99,10 @@ def create_router(ports=None):
             return
         data = await state.get_data()
         actor, sid = identity(message)
+        if sid is None:
+            await state.clear()
+            await message.answer(render(Codes.FORBIDDEN))
+            return
         if data["operation"] == "create":
             result = SlotService.create(sid, start, end, created_by=actor)
         else:

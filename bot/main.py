@@ -88,6 +88,7 @@ def _init_services(adapter):
     from core.lists import ListService
     from core.reports import ReportService
     from db.repo_specialists import SpecialistRepository
+    from db.repo_ui import UIRepository
     from pathlib import Path
 
     # Артефакты относятся к конкретной БД, а не к случайной рабочей директории.
@@ -95,6 +96,7 @@ def _init_services(adapter):
     staff_ports = ConnectedStaffPorts(
         ListService(repo_users, SpecialistRepository(db), repo_logs, data_dir / "uploads"),
         ReportService(config.DB_PATH, data_dir / "reports"),
+        specialists=SpecialistRepository(db), slots=repo_slots, tz=config.TZ,
     )
 
     return {
@@ -110,7 +112,7 @@ def _init_services(adapter):
         "waitlist_service": WaitlistService,
         "adapter": adapter,
         "settings": config,
-        "student_ports": ConnectedStudentPorts(),
+        "student_ports": ConnectedStudentPorts(UIRepository(db), repo_bookings, tz=config.TZ),
         "staff_ports": staff_ports,
     }
 
