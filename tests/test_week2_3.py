@@ -1,4 +1,5 @@
 import csv
+import functools
 import json
 import tempfile
 import unittest
@@ -24,6 +25,7 @@ class WeekTwoThreeTests(unittest.TestCase):
         self.specialists = SpecialistRepository(self.db)
         self.logs = RepoLogs(self.db)
         self.student_id = self.users.create("10001", "student", "Студент")
+        self.student2_id = self.users.create("10002", "student", "Студент 2")
         self.specialist_user_id = self.users.create("20002", "specialist", "Анна Специалист")
         with get_connection(self.db) as conn:
             self.specialist_id = conn.execute(
@@ -54,7 +56,7 @@ class WeekTwoThreeTests(unittest.TestCase):
             )
             conn.execute(
                 "INSERT INTO waitlist(slot_id,student_id,status) VALUES(?,?,'waiting')",
-                (self.slot1, self.student_id),
+                (self.slot1, self.student2_id),
             )
 
     def tearDown(self):
@@ -64,7 +66,8 @@ class WeekTwoThreeTests(unittest.TestCase):
 
     def test_week2_csv_import_masking_and_rotation(self):
         uploads = self.root / "uploads"
-        service = ListService(self.users, self.specialists, self.logs, uploads)
+        service = ListService(self.users, self.specialists, self.logs, uploads,
+                              conn_factory=functools.partial(get_connection, self.db))
         for i in range(4):
             source = self.root / f"users{i}.csv"
             source.write_text(
@@ -85,7 +88,8 @@ class WeekTwoThreeTests(unittest.TestCase):
         self.assertEqual(json.loads(logged["details"])["filename"], "users3.csv")
 
     def test_week2_csv_validation_and_masking(self):
-        service = ListService(self.users, self.specialists, self.logs, self.root / "uploads")
+        service = ListService(self.users, self.specialists, self.logs, self.root / "uploads",
+                              conn_factory=functools.partial(get_connection, self.db))
         source = self.root / "bad.csv"
         source.write_text(
             "full_name,course,stream,role,messenger_id\n"
@@ -124,7 +128,7 @@ class WeekTwoThreeTests(unittest.TestCase):
         self.assertEqual(waitlist.position(self.student_id, self.slot2), 1)
 
     def test_week3_attendance_and_slot_load(self):
-        reports = ReportService(self.db, self.root / "reports")
+        reports = ReportService(functools.partial(get_connection, self.db), self.root / "reports")
         attendance = reports.attendance("2030-01-12", "2030-01-12")
         self.assertEqual(attendance.rows[0]["attended"], 1)
         self.assertEqual(attendance.rows[0]["no_show"], 1)
@@ -136,7 +140,7 @@ class WeekTwoThreeTests(unittest.TestCase):
         self.assertEqual(load.rows[0]["free"], 1)
 
     def test_week3_queue_and_cancellations(self):
-        reports = ReportService(self.db, self.root / "reports")
+        reports = ReportService(functools.partial(get_connection, self.db), self.root / "reports")
         queue = reports.queue_length("2030-01-12", "2030-01-12", export=False)
         self.assertEqual(queue.rows[0]["max_length"], 2)
         self.assertEqual(queue.rows[0]["average_length"], 1.0)
@@ -151,7 +155,7 @@ class WeekTwoThreeTests(unittest.TestCase):
 
     def test_week3_period_validation(self):
         with self.assertRaises(ValueError):
-            ReportService(self.db).attendance("2030-02-01", "2030-01-01", export=False)
+            ReportService(functools.partial(get_connection, self.db)).attendance("2030-02-01", "2030-01-01", export=False)
 
 
 if __name__ == "__main__":

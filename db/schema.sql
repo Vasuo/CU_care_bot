@@ -115,3 +115,8 @@ CREATE INDEX IF NOT EXISTS idx_bookings_student_status
     ON bookings(student_id, status);
 CREATE INDEX IF NOT EXISTS idx_waitlist_slot_status
     ON waitlist(slot_id, status);
+
+-- Один активный элемент очереди (waiting/offered) на пару слот+студент.
+-- Защита гонки двойного join: WaitlistService.join ловит IntegrityError и возвращает DUPLICATE.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_waitlist_active
+    ON waitlist(slot_id, student_id) WHERE status IN ('waiting', 'offered');

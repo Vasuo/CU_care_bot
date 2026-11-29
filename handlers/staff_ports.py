@@ -1,23 +1,65 @@
-"""Локальные точки подключения UI Вовы, НЕ дополнение к CONTRACT.md.
-Не реализуем чужие сервисы и не обращаемся к репозиториям из handlers.
-"""
+"""Порты админской части: импорт списков, отчёты и список администраторов."""
+from __future__ import annotations
+
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from core.lists import InvalidCSVError
+from services.results import Codes
+
+
 class StaffPorts:
-    def build_report(self, actor_id, kind, start, end):
-        # Подключается готовый ReportService; без него — явная зависимость.
-        raise NotImplementedError("Сервис отчётов не подключён")
+    def __init__(self, *, list_service=None, report_service=None, user_service=None,
+                 repo_users=None, db_path=None):
+        self.list_service = list_service
+        self.report_service = report_service
+        self.user_service = user_service
+        self.repo_users = repo_users
+        self.db_path = db_path
 
     def specialist_id(self, user_id):
-        # Реализовано в ConnectedStaffPorts; None означает отсутствие профиля.
-        raise NotImplementedError("Передайте ConnectedStaffPorts")
+        raise NotImplementedError("Нужен сервис определения специалиста")
 
     def list_slots(self, specialist_id):
-        raise NotImplementedError("Передайте ConnectedStaffPorts")
+        raise NotImplementedError("Нужен сервис списка слотов специалиста")
 
-    def import_lists(self, actor_id, filename, content):
-        # ЗАГЛУШКА владельца импорта: формат, разбор, валидация и запись в БД.
-        # Получает bytes, а не объекты Telegram. Возвращает Result.
-        raise NotImplementedError("Обработка файла списков не подключена")
+    def import_lists(self, actor_id, filename, content: bytes):
+        if self.list_service is None:
+            raise NotImplementedError("Импорт списков ещё не подключён")
+        if not isinstance(content, (bytes, bytearray)):
+            return _result(Codes.INVALID, {"message": "Ожидался CSV-файл"})
+        try:
+            rows = self.list_service.parse(bytes(content))
+            validation = self.list_service.validate(rows)
+            upload = self.list_service.apply(rows, filename=Path(filename or "users.csv").name)
+            return _result(Codes.UPLOAD_SUCCESS, {
+                "filename": upload.filename, "total": upload.total,
+                "added": upload.added, "updated": upload.updated,
+                "errors": upload.errors, "error_examples": upload.error_examples,
+            })
+        except InvalidCSVError as exc:
+            return _result(Codes.INVALID, {"message": str(exc), "line_no": exc.line_no})
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("CSV import failed")
+            return _result(Codes.UPLOAD_FAILED, {"message": "Не удалось обработать CSV"})
 
     def list_admins(self, actor_id):
-        # ЗАГЛУШКА Ивана: готовый провайдер подключается в ConnectedStaffPorts.
-        raise NotImplementedError("Нужен сервис списка администраторов")
+        if self.repo_users is None or self.user_service is None:
+            raise RuntimeError("Зависимости списка администраторов не настроены")
+        actor = self.user_service.get_by_id(actor_id)
+        if not actor or actor.get("role") != "admin" or not actor.get("active", True):
+            raise PermissionError("FORBIDDEN")
+        result = []
+        for user in self.repo_users.list_by_role("admin", active_only=True):
+            mid = str(user.get("messenger_id", ""))
+            result.append({
+                "id": user["id"], "full_name": user["full_name"],
+                "messenger_id": ("***" + mid[-4:]) if mid else "",
+            })
+        return result
+
+
+def _result(code, data=None):
+    from services.results import Result
+    return Result(code, data)

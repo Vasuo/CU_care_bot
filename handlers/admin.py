@@ -1,9 +1,9 @@
 """Админский UI Вовы: массовое создание, получение файла, /admins."""
 import io
 import logging
-from datetime import date, time
+from datetime import date, time, timedelta
 from aiogram import F, Router
-from aiogram.types import CallbackQuery, FSInputFile
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
 from aiogram.filters import Command
 from core.slots import BulkTemplate
 from handlers.states import admin
@@ -47,7 +47,7 @@ def create_router(ports=None):
     router.message.filter(F.from_user.id.func(is_admin))
     router.callback_query.filter(F.from_user.id.func(is_admin))
 
-    @router.message(Command("admins"))
+    @router.message(Command("admins", ignore_mention=True))
     @router.callback_query(F.data == "admin:users")
     async def admins(event, state):
         await state.clear()
@@ -116,52 +116,68 @@ def create_router(ports=None):
     async def reports(callback, state):
         await state.clear()
         await callback.answer()
-        await state.set_state(admin.report)
-        await callback.message.answer(render("report_prompt"), reply_markup=keyboards.report_types())
+        if getattr(ports, "report_service", None) is None:
+            await callback.message.answer(render("unavailable"))
+            return
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Посещаемость", callback_data="admin:report:attendance")],
+            [InlineKeyboardButton(text="Загрузка слотов", callback_data="admin:report:slot_load")],
+            [InlineKeyboardButton(text="Длина очереди", callback_data="admin:report:queue_length")],
+            [InlineKeyboardButton(text="Отмены", callback_data="admin:report:cancellations")],
+            [InlineKeyboardButton(text="Назад", callback_data="admin:menu")],
+        ])
+        await callback.message.answer("Выберите отчёт:", reply_markup=markup)
 
-    @router.callback_query(admin.report, F.data.startswith("admin:report:"))
+    @router.callback_query(F.data.startswith("admin:report:"))
     async def choose_report(callback, state):
         await callback.answer()
-        kind = callback.data.split(":")[-1]
-        if kind not in {"attendance", "slot_load", "queue_length", "cancellations"}:
+        report_type = callback.data.rsplit(":", 1)[-1]
+        if report_type not in {"attendance", "slot_load", "queue_length", "cancellations"}:
             await callback.message.answer(render(Codes.INVALID))
             return
-        await state.set_data({"report_kind": kind})
-        await callback.message.answer(render("report_period"), reply_markup=keyboards.staff_back())
+        await state.update_data(report_type=report_type)
+        await state.set_state(admin.report_period)
+        await callback.message.answer(
+            "Введите период в формате YYYY-MM-DD;YYYY-MM-DD. "
+            "Или отправьте «30» для отчёта за последние 30 дней."
+        )
 
-    @router.message(admin.report, F.text)
-    async def report_input(message, state):
-        parts = message.text.split()
-        kind = (await state.get_data()).get("report_kind")
-        if kind and len(parts) == 2:
-            parts.insert(0, kind)
-        if len(parts) != 3 or parts[0] not in {"attendance", "slot_load", "queue_length", "cancellations"}:
-            await message.answer(render(Codes.INVALID))
-            return
-        try:
-            start, end = date.fromisoformat(parts[1]), date.fromisoformat(parts[2])
-            if start > end:
-                raise ValueError()
-        except ValueError:
-            await message.answer(render(Codes.INVALID))
-            return
-        actor = UserService.get_by_messenger_id(message.from_user.id)["id"]
-        try:
-            result = ports.build_report(actor, parts[0], start, end)
-        except NotImplementedError:
+    @router.message(admin.report_period, F.text)
+    async def report_period(message, state):
+        if getattr(ports, "report_service", None) is None:
+            await state.clear()
             await message.answer(render("unavailable"))
             return
-        await state.clear()
-        if result.code != Codes.OK:
-            await message.answer(render(result.code, result.data))
-            return
-        await message.answer(result.data["summary"])
-        if result.data.get("csv_path"):
-            await message.answer_document(FSInputFile(result.data["csv_path"]))
-
-    @router.message(admin.report)
-    async def report_needs_text(message):
-        await message.answer(render("report_prompt"), reply_markup=keyboards.report_types())
+        raw = (message.text or "").strip()
+        try:
+            if raw == "30":
+                end = date.today()
+                start = end - timedelta(days=29)
+            else:
+                parts = [part.strip() for part in raw.split(";")]
+                if len(parts) != 2:
+                    raise ValueError
+                start, end = date.fromisoformat(parts[0]), date.fromisoformat(parts[1])
+                if start > end:
+                    raise ValueError
+            data = await state.get_data()
+            report_type = data["report_type"]
+            report = getattr(ports.report_service, report_type)(
+                start.isoformat(), end.isoformat()
+            )
+            await state.clear()
+            await message.answer(report.summary)
+            if report.csv_path:
+                await message.answer_document(FSInputFile(report.csv_path))
+        except (ValueError, KeyError):
+            await message.answer(
+                "Некорректный период. Укажите две даты YYYY-MM-DD через ; "
+                "или отправьте 30."
+            )
+        except Exception:
+            logger.exception("report generation failed")
+            await state.clear()
+            await message.answer("Не удалось сформировать отчёт. Проверьте журнал приложения и повторите попытку.")
 
     return router
 

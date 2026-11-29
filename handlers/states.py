@@ -10,7 +10,7 @@ class student(StatesGroup):
 class admin(StatesGroup):
     upload = State()
     bulk_create = State()
-    report = State()
+    report_period = State()
 
 
 class specialist(StatesGroup):

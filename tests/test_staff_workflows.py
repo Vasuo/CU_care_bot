@@ -64,9 +64,10 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         await support.WeekOne.asyncSetUp(self)
         await self.dp.storage.close()
-        # Такое же исправление уже есть в ветке команды week3-core-debug:
-        # новый Command-фильтр читает active_usernames из fake bot.me.
-        self.bot._me = User(id=self.bot.id, is_bot=True, first_name="Bot", username="care_bot", active_usernames=[])
+        # active_usernames нужен фильтру Command нового aiogram (validate_mention -> bot.usernames());
+        # в старых версиях это обычное поле модели, в новых — extra-поле (extra="allow").
+        self.bot._me = User(id=self.bot.id, is_bot=True, first_name="Bot",
+                            username="care_bot", active_usernames=[])
         self.ports = Ports()
         self.dp = create_dispatcher(self.adapter, staff_ports=self.ports)
 
