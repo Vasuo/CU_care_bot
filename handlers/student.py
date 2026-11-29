@@ -60,7 +60,9 @@ async def notify(adapter, ports, messenger_id, student_id, booking_id, text):
         delivered = False
     # Никогда не отмечаем доставленным сообщение с неуспешной отправкой.
     try:
-        ports.set_notified(booking_id, student_id, bool(delivered))
+        result = ports.set_notified(booking_id, student_id, bool(delivered))
+        if isinstance(result, Result) and result.code != Codes.OK:
+            logger.error("notified update refused: booking=%s code=%s", booking_id, result.code)
     except NotImplementedError:
         logger.warning("notified API not connected: booking=%s", booking_id)
     except Exception:
@@ -94,13 +96,24 @@ def ordered_slots(rows):
     return sorted(rows, key=key)
 
 
+def free_slots(filters):
+    # Репозиторий по умолчанию возвращает 10 строк. Получаем все страницы
+    # через публичный сервис, иначе page:2 никогда не появится в реальной БД.
+    rows = []
+    while True:
+        batch = SlotService.list_free(**filters, limit=100, offset=len(rows))
+        rows.extend(batch)
+        if len(batch) < 100:
+            return rows
+
+
 def create_router(ports=None):
     ports = ports if ports is not None else StudentPorts()
     router = Router(name="student")
 
     async def slots(event, state, page=1):
         data = await state.get_data()
-        rows = ordered_slots(SlotService.list_free(**query_filters(data)))
+        rows = ordered_slots(free_slots(query_filters(data)))
         pages = max(1, (len(rows) + 9) // 10)
         if page < 1 or page > pages:
             await reply(event, render(Codes.INVALID))
@@ -123,7 +136,7 @@ def create_router(ports=None):
         data = await state.get_data()
         try:
             # Сервис Кирилла может пока зависеть от заглушки репозитория Ивана.
-            rows = SlotService.list_free(**query_filters({}))
+            rows = free_slots(query_filters({}))
         except NotImplementedError:
             rows = []
         await reply(event, render("filters"), keyboards.filters_keyboard(
@@ -176,7 +189,7 @@ def create_router(ports=None):
         await state.clear()
         await state.set_state(student.test)
         try:
-            # ЗАГЛУШКА Васко: UI готов; настоящий TestService не реализуем за владельца.
+            # ЗАГЛУШКА зависимости Кирилла: настоящий TestService пишет владелец.
             result = ports.start_test(uid(event))
         except NotImplementedError:
             await show_question(event, state)
@@ -186,6 +199,13 @@ def create_router(ports=None):
     @router.callback_query(student.test, F.data == "action:skip_test")
     async def skip(callback, state):
         await acknowledge(callback)
+        data = await state.get_data()
+        skip_test = getattr(ports, "skip_test", None)
+        if skip_test and data.get("test_id") is not None:
+            result = skip_test(uid(callback), data["test_id"])
+            if result.code not in {Codes.OK, Codes.TEST_SKIPPED}:
+                await reply(callback, render(result.code, result.data))
+                return
         await state.set_data({})
         await state.set_state(student.filters)
         await reply(callback, render(Codes.TEST_SKIPPED))
@@ -247,7 +267,7 @@ def create_router(ports=None):
         if slot_id not in (await state.get_data()).get("visible_slots", []):
             await reply(callback, render(Codes.INVALID))
             return
-        rows = SlotService.list_free(**query_filters(await state.get_data()))
+        rows = free_slots(query_filters(await state.get_data()))
         row = next((r for r in rows if r["id"] == slot_id), None)
         if row is None:
             await reply(callback, render(Codes.SLOT_TAKEN))

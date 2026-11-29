@@ -226,6 +226,14 @@ class Keyboards:
     def staff_back(self):
         return self._buttons([])
 
+    def report_types(self):
+        return self._buttons([
+            ("Посещаемость", "admin:report:attendance"),
+            ("Загрузка слотов", "admin:report:slot_load"),
+            ("Очередь", "admin:report:queue_length"),
+            ("Отмены", "admin:report:cancellations"),
+        ])
+
     def staff_slots(self, slots):
         buttons = [("Создать слот", "staff:create")]
         for slot in slots:

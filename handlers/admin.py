@@ -26,7 +26,7 @@ class UploadBuffer(io.BytesIO):
 
 
 def bulk_template(text, actor_id):
-    parts = [p.strip() for p in text.split(";")]
+    parts = [p.strip() for p in (text.splitlines() if "\n" in text or "\r" in text else text.split(";"))]
     if len(parts) != 7:
         raise ValueError()
     sid, first, last, start, end, duration, weekdays = parts
@@ -96,7 +96,8 @@ def create_router(ports=None):
         try:
             template = bulk_template(message.text, actor)
         except (ValueError, OverflowError):
-            await message.answer(render(Codes.INVALID))
+            await message.answer(render(Codes.INVALID) + "\n\n" + render("bulk"),
+                                 reply_markup=keyboards.staff_back())
             return
         await state.clear()
         results = SlotService.bulk_create(template)

@@ -1,6 +1,7 @@
 """Запуск Telegram-бота, часть Вовы за неделю 1."""
 import asyncio
 import sys
+import os
 
 from aiogram import Dispatcher
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -8,6 +9,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from handlers import common, student, specialist, admin
 from messenger.adapters import TelegramAdapter, CorporateAdapter
 from services import settings
+from services.settings import settings as config
 from services.scheduler_service import create_scheduler
 from utils.logging import get_logger
 
@@ -16,7 +18,8 @@ logger = get_logger("cunitar.main")
 
 def create_adapter():
     if settings.MESSENGER == "corporate":
-        return CorporateAdapter()
+        return CorporateAdapter(corp_url=os.environ.get("CORP_URL", ""),
+                                corp_token=os.environ.get("CORP_TOKEN", ""))
     if settings.MESSENGER != "telegram":
         raise ValueError(f"Неизвестный MESSENGER: {settings.MESSENGER}")
     if not settings.BOT_TOKEN or settings.BOT_TOKEN == "0000000000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA":
@@ -25,6 +28,11 @@ def create_adapter():
 
 
 def create_dispatcher(adapter, deps=None, student_ports=None, staff_ports=None):
+    if deps:
+        if student_ports is None:
+            student_ports = deps.get("student_ports")
+        if staff_ports is None:
+            staff_ports = deps.get("staff_ports")
     dp = Dispatcher(storage=MemoryStorage(), adapter=adapter)
     middleware = common.ActionMiddleware()
     dp.message.outer_middleware(middleware)
@@ -58,14 +66,14 @@ def _init_services(adapter):
     from handlers.staff_ports import StaffPorts
 
     # 1) инициализация схемы + индексов (идемпотентно)
-    init_db(settings.DB_PATH)
+    init_db(config.DB_PATH)
     # 2) сид админов из ADMIN_SEED_IDS (идемпотентно)
     try:
-        seed_admins(db_path=settings.DB_PATH)
+        seed_admins(db_path=config.DB_PATH)
     except Exception:
         logger.exception("seed_admins failed")
 
-    db = Database(settings.DB_PATH)
+    db = Database(config.DB_PATH)
     repo_users = RepoUsers(db)
     repo_slots = RepoSlots(db)
     repo_bookings = RepoBookings(db)
@@ -90,11 +98,26 @@ def _init_services(adapter):
 
     UserService.init(db)
     BookingService.init(repo_slots, repo_bookings,
-                        close_before_min=settings.CLOSE_BEFORE_MIN)
-    SlotService.init(repo_slots, repo_bookings, repo_users=repo_users, tz=settings.TZ)
+                        close_before_min=config.CLOSE_BEFORE_MIN)
+    SlotService.init(repo_slots, repo_bookings, repo_users=repo_users, tz=config.TZ)
     WaitlistService.init(repo_slots, repo_waitlist,
-                         offer_timeout_min=settings.OFFER_TIMEOUT_MIN,
+                         offer_timeout_min=config.OFFER_TIMEOUT_MIN,
                          repo_bookings=repo_bookings)
+
+    from bot.port_bindings import ConnectedStaffPorts, ConnectedStudentPorts
+    from core.lists import ListService
+    from core.reports import ReportService
+    from db.repo_specialists import SpecialistRepository
+    from db.repo_ui import UIRepository
+    from pathlib import Path
+
+    # Артефакты относятся к конкретной БД, а не к случайной рабочей директории.
+    data_dir = Path(config.DB_PATH).resolve().parent
+    staff_ports = ConnectedStaffPorts(
+        ListService(repo_users, SpecialistRepository(db), repo_logs, data_dir / "uploads"),
+        ReportService(config.DB_PATH, data_dir / "reports"),
+        specialists=SpecialistRepository(db), slots=repo_slots, tz=config.TZ,
+    )
 
     return {
         "database": db,
@@ -112,7 +135,9 @@ def _init_services(adapter):
         "slot_service": SlotService,
         "waitlist_service": WaitlistService,
         "adapter": adapter,
-        "settings": settings,
+        "settings": config,
+        "student_ports": ConnectedStudentPorts(UIRepository(db), repo_bookings, tz=config.TZ),
+        "staff_ports": staff_ports,
     }
 
 
@@ -121,9 +146,8 @@ async def main() -> int:
     dp = None
     try:
         adapter = create_adapter()
-        if isinstance(adapter, CorporateAdapter):
-            logger.warning("CorporateAdapter — заглушка Льва; корпоративный запуск ещё не подключён")
-            return 1
+        if isinstance(adapter, CorporateAdapter) and (not adapter.corp_url or not adapter.corp_token):
+            raise ValueError("Corporate transport requires CORP_URL and CORP_TOKEN")
         deps = _init_services(adapter)
         dp = create_dispatcher(adapter, deps=deps, staff_ports=deps["staff_ports"])
         await dp.start_polling(adapter.bot, close_bot_session=False)
@@ -134,7 +158,7 @@ async def main() -> int:
     finally:
         if dp:
             await dp.storage.close()
-        if isinstance(adapter, TelegramAdapter):
+        if adapter is not None:
             await adapter.close()
 
 
