@@ -23,6 +23,12 @@ class FakeRepoSlots(RepoSlots):
         )
         return cur.rowcount == 1
 
+    def release(self, slot_id):
+        cur = self._db._conn.execute(
+            "UPDATE slots SET status='free' WHERE id=? AND status='booked'", (slot_id,)
+        )
+        return cur.rowcount == 1
+
     def close(self, slot_id):
         self._db.execute("UPDATE slots SET status='closed' WHERE id=?", (slot_id,))
         return True
