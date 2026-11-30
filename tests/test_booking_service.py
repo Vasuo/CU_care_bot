@@ -17,9 +17,10 @@ class FakeRepoSlots(RepoSlots):
     def get(self, slot_id):
         return self._db.fetchone("SELECT * FROM slots WHERE id = ?", (slot_id,))
 
-    def try_book(self, slot_id):
+    def try_book(self, slot_id, *, not_before=None):
         cur = self._db._conn.execute(
-            "UPDATE slots SET status='booked' WHERE id=? AND status='free'", (slot_id,)
+            "UPDATE slots SET status='booked' WHERE id=? AND status='free' "
+            "AND (? IS NULL OR julianday(start_at)>julianday(?))", (slot_id, not_before, not_before)
         )
         return cur.rowcount == 1
 
@@ -38,6 +39,12 @@ class FakeRepoBookings(RepoBookings):
     def __init__(self, db: Database):
         super().__init__(db)
         self._db = db
+
+    def cancel_active_and_release(self, booking_id):
+        from unittest.mock import patch
+        # Run the real repository query against this fixture's memory connection.
+        with patch("db.repo_bookings.get_connection", return_value=self._db._conn):
+            return super().cancel_active_and_release(booking_id)
 
     def insert(self, **kw):
         cur = self._db._conn.execute(
