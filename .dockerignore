@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.env
+*.db
+data/
+uploads/
+reports/
+backups/
+.venv/
+venv/
+.git/
+tests/
+.pytest_cache/
+*.md

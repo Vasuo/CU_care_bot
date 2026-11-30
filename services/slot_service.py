@@ -21,13 +21,16 @@ class SlotService:
     _repo_slots: Optional[RepoSlots] = None
     _repo_bookings: Optional[RepoBookings] = None
     _domain: Optional[DomainSlotService] = None
+    _notify: Optional[Callable[[int, str], Awaitable[Any]]] = None
 
     @classmethod
     def init(cls, repo_slots: RepoSlots, repo_bookings: RepoBookings, repo_users: Any = None,
              clock: Callable[[], datetime] | None = None,
-             tz: str = "Europe/Moscow") -> None:
+             tz: str = "Europe/Moscow",
+             notify: Callable[[int, str], Awaitable[Any]] | None = None) -> None:
         cls._repo_slots = repo_slots
         cls._repo_bookings = repo_bookings
+        cls._notify = notify
         if clock is None:
             from datetime import timezone
             clock = lambda: datetime.now(timezone.utc)
@@ -79,8 +82,10 @@ class SlotService:
     # ---------------- Васко: close с каскадом + notify ----------------
 
     @classmethod
-    async def close(cls, slot_id: int, notify: Callable[[int, str], Awaitable[Any]] | None = None) -> Result:
+    async def close(cls, slot_id: int,
+                    notify: Callable[[int, str], Awaitable[Any]] | None = None) -> Result:
         repo_slots, repo_bookings = cls._ensure()
+        notify = notify or cls._notify          # NEW: fallback на сохранённый
 
         touched: list[int] = []
         for b in repo_bookings.list_active_by_slot(slot_id):

@@ -23,6 +23,7 @@ ACTION_ROLES: dict[str, set[str]] = {
     "my_bookings": {"student"},
     "queue_join": {"student"},
     "queue_leave": {"student"},
+    "queue_view": {"student"},
     "test_start": {"student"},
     "test_skip": {"student"},
 
@@ -80,7 +81,7 @@ def event_action(event, state_name=None, state_data=None):
     exact = {
         "Записаться": "test_start", "menu:book": "test_start", "action:start_test": "test_start",
         "action:skip_test": "test_skip", "Мои записи": "my_bookings", "menu:my_bookings": "my_bookings",
-        "Очередь": "queue_leave", "menu:queue": "queue_leave", "Мои слоты": "slot_edit",
+        "Очередь": "queue_view", "menu:queue": "queue_view", "Мои слоты": "slot_edit",
         "admin:upload": "upload_lists", "admin:create_slots": "bulk_create",
         "admin:reports": "reports", "admin:users": "admins", "/admins": "admins",
     }
@@ -91,6 +92,7 @@ def event_action(event, state_name=None, state_data=None):
                            ("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:retry:", "book"),
                            ("queue:join:", "queue_join"), ("queue:leave", "queue_leave"),
                            ("filter:", "book"), ("page:", "book"),
+                           ("admin:report:", "reports"),
                            ("slot:select:", "book"), ("comment:", "book")):
         if isinstance(event, CallbackQuery) and value.startswith(prefix):
             return action

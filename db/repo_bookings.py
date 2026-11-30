@@ -60,6 +60,22 @@ class RepoBookings:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def list_by_student(self, student_id: int) -> list[dict]:
+        """Все записи студента с данными слота и специалиста (для «Мои записи»)."""
+        with get_connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT b.*, s.start_at, s.end_at, s.specialist_id, "
+                "       sp.type AS specialist_type, u.full_name AS specialist "
+                "FROM bookings b "
+                "JOIN slots s ON s.id = b.slot_id "
+                "JOIN specialists sp ON sp.id = s.specialist_id "
+                "JOIN users u ON u.id = sp.user_id "
+                "WHERE b.student_id = ? "
+                "ORDER BY s.start_at DESC",
+                (student_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def update_status(self, booking_id: int, status: str) -> bool:
         if not status:
             raise ValueError("status не должен быть пустым")
@@ -98,9 +114,7 @@ class RepoBookings:
             ).fetchall()
             return [dict(r) for r in rows]
 
-
-
-    # Дополнительные методы недели 2 (совместимы с API основной ветки).
+    # Дополнительные методы недели 2.
 
     def create(
         self, slot_id: int, student_id: int, comment: str | None = None,

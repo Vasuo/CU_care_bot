@@ -82,10 +82,15 @@ settings = _build()
 
 # Совместимость со старыми импортами (bot/main.py, utils/logging.py, services/__init__.py)
 BOT_TOKEN = settings.BOT_TOKEN
-MESSENGER = settings.MESSENGER
+DB_PATH = settings.DB_PATH
+TZ = settings.TZ
+ADMIN_SEED_IDS = settings.ADMIN_SEED_IDS
+OFFER_TIMEOUT_MIN = settings.OFFER_TIMEOUT_MIN
+REMIND_HOUR = settings.REMIND_HOUR
+CLOSE_BEFORE_MIN = settings.CLOSE_BEFORE_MIN
 LOG_LEVEL = settings.LOG_LEVEL
+MESSENGER = settings.MESSENGER
 DATABASE_URL = settings.DATABASE_URL
-
 
 def log_level_to_int(level: str) -> int:
     mapping = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}

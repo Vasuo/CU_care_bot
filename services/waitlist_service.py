@@ -21,11 +21,14 @@ def _utcnow() -> datetime:
 
 class WaitlistService:
     _service: DomainWaitlistService | None = None
+    _notify: Optional[Callable[[int, str], Awaitable[Any]]] = None
 
     @classmethod
     def init(cls, repo_slots: RepoSlots, repo_waitlist: RepoWaitlist,
              clock: Callable[[], datetime] = _utcnow,
-             offer_timeout_min: int = 30, repo_bookings: Any = None) -> None:
+             offer_timeout_min: int = 30, repo_bookings: Any = None,
+             notify: Callable[[int, str], Awaitable[Any]] | None = None) -> None:
+        cls._notify = notify
         cls._service = DomainWaitlistService(repo_waitlist, repo_slots, repo_bookings,
                                              clock, offer_timeout_min)
 
@@ -70,8 +73,10 @@ class WaitlistService:
         return cls._ensure().notify_segment(slot_id)
 
     @classmethod
-    async def notify_offered(cls, slot_id: int, notify: Callable[[int, str], Awaitable[Any]] | None,
-                            text: str) -> list[int]:
+    async def notify_offered(cls, slot_id: int,
+                             notify: Callable[[int, str], Awaitable[Any]] | None = None,
+                             text: str = "") -> list[int]:
+        notify = notify or cls._notify
         if notify is None:
             return []
         rows = cls._ensure().repo_waitlist.list_offered_by_slot(slot_id)

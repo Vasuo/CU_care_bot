@@ -148,6 +148,32 @@ class RepoSlots:
         with connection(self.db_path) as conn:
             return [dict(row) for row in conn.execute(sql, params).fetchall()]
 
+    def list_waitlist_candidates(self, filters: dict | None = None,
+                                 limit: int = 10) -> list[dict]:
+        """Занятые/закрытые слоты, в которые можно встать в очередь."""
+        filters = filters or {}
+        sql = (
+            "SELECT s.*, u.full_name AS specialist, sp.type AS specialist_type "
+            "FROM slots s "
+            "JOIN specialists sp ON sp.id = s.specialist_id "
+            "JOIN users u ON u.id = sp.user_id "
+            "WHERE s.status IN ('booked','closed')"
+        )
+        params: list[Any] = []
+        for key, clause in (
+            ("specialist_type", "sp.type = ?"),
+            ("specialist_id", "s.specialist_id = ?"),
+            ("from_at", "s.start_at >= ?"),
+            ("to_at", "s.start_at <= ?"),
+        ):
+            if key in filters:
+                sql += " AND " + clause
+                params.append(filters[key])
+        sql += " ORDER BY s.start_at LIMIT ?"
+        params.append(limit)
+        with connection(self.db_path) as conn:
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
     def close(self, slot_id: int) -> bool:
         with connection(self.db_path) as conn:
             cur = conn.execute(
