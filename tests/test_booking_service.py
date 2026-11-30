@@ -33,6 +33,37 @@ class FakeRepoBookings(RepoBookings):
         super().__init__(db)
         self._db = db
 
+    def book_atomic(self, slot_id, student_id, comment=None):
+        conn = self._db._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            duplicate = conn.execute(
+                "SELECT 1 FROM bookings WHERE student_id=? AND slot_id=? "
+                "AND status IN ('booked','confirmed') LIMIT 1",
+                (student_id, slot_id),
+            ).fetchone()
+            if duplicate:
+                conn.commit()
+                return "DUPLICATE", None
+            cur = conn.execute(
+                "UPDATE slots SET status='booked' WHERE id=? AND status='free'",
+                (slot_id,),
+            )
+            if cur.rowcount != 1:
+                conn.commit()
+                return "SLOT_TAKEN", None
+            cur = conn.execute(
+                "INSERT INTO bookings(slot_id, student_id, comment, status, notified) "
+                "VALUES(?,?,?, 'booked', 0)",
+                (slot_id, student_id, comment),
+            )
+            booking_id = cur.lastrowid
+            conn.commit()
+            return "BOOKED", booking_id
+        except Exception:
+            conn.rollback()
+            raise
+
     def insert(self, **kw):
         cur = self._db._conn.execute(
             "INSERT INTO bookings(slot_id, student_id, comment, status, notified) "

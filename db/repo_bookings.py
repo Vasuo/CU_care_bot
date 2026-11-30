@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from db.database import connection as get_connection
+from db.database import connection as get_connection, get_connection as open_connection
 
 
 class RepoBookings:
@@ -28,6 +28,49 @@ class RepoBookings:
                 [kw[k] for k in columns],
             )
             return int(cur.lastrowid)
+
+
+    def book_atomic(
+        self, slot_id: int, student_id: int, comment: str | None = None,
+    ) -> tuple[str, int | None]:
+        """Занять слот и создать бронь в одной транзакции."""
+        conn = open_connection(self.db_path)
+        try:
+            # Сериализуем конкурирующие бронирования до проверки дубликата.
+            conn.execute("BEGIN IMMEDIATE")
+            duplicate = conn.execute(
+                "SELECT 1 FROM bookings WHERE student_id=? AND slot_id=? "
+                "AND status IN ('booked','confirmed') LIMIT 1",
+                (student_id, slot_id),
+            ).fetchone()
+            if duplicate is not None:
+                conn.commit()
+                return "DUPLICATE", None
+
+            cur = conn.execute(
+                "UPDATE slots SET status='booked', "
+                "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+                "WHERE id=? AND status='free'",
+                (slot_id,),
+            )
+            if cur.rowcount != 1:
+                conn.commit()
+                return "SLOT_TAKEN", None
+
+            cur = conn.execute(
+                "INSERT INTO bookings(slot_id, student_id, comment, status, notified) "
+                "VALUES (?, ?, ?, 'booked', 0)",
+                (slot_id, student_id, comment),
+            )
+            booking_id = int(cur.lastrowid)
+            conn.commit()
+            return "BOOKED", booking_id
+        except Exception:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def get_by_id(self, booking_id: int) -> dict | None:
         with get_connection(self.db_path) as conn:
