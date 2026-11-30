@@ -127,7 +127,7 @@ class Keyboards:
 
     # ---------------- фильтры ----------------
 
-    def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "all", specialists=None) -> Any:
+    def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "all", specialists=None, type_filter="all") -> Any:
         """Фильтры: тип / специалист / время / применить / сброс."""
         import aiogram.types as at
 
@@ -137,16 +137,18 @@ class Keyboards:
             sid = row.get("specialist_id")
             if sid is not None and sid not in seen:
                 seen.add(sid)
-                rows.append([at.InlineKeyboardButton(text=str(row.get("specialist", sid)), callback_data=f"filter:specialist:{sid}")])
+                rows.append([at.InlineKeyboardButton(text=("✓ " if str(sid) == str(specialist_filter) else "") + str(row.get("specialist", "Специалист")), callback_data=f"filter:specialist:{sid}")])
+        mark = lambda selected, label: ("✓ " if selected else "") + label
         return at.InlineKeyboardMarkup(inline_keyboard=rows + [
-            [at.InlineKeyboardButton(text="Тип: наставник", callback_data=f"{Callback.FILTER_TYPE}:mentor"),
-             at.InlineKeyboardButton(text="Тип: психолог", callback_data=f"{Callback.FILTER_TYPE}:psychologist")],
-            [at.InlineKeyboardButton(text="Тип: все", callback_data=f"{Callback.FILTER_TYPE}:all"),
-             at.InlineKeyboardButton(text=f"Специалист: {specialist_filter}", callback_data=f"{Callback.FILTER_SPECIALIST}:all")],
-            [at.InlineKeyboardButton(text=f"Время: {time_filter}", callback_data=f"{Callback.FILTER_TIME}:all")],
-            [at.InlineKeyboardButton(text="Ближайший месяц", callback_data=f"{Callback.FILTER_TIME}:next_month"),
-             at.InlineKeyboardButton(text="Применить", callback_data=Callback.FILTER_APPLY)],
+            [at.InlineKeyboardButton(text=mark(type_filter == "mentor", "Наставник"), callback_data=f"{Callback.FILTER_TYPE}:mentor"),
+             at.InlineKeyboardButton(text=mark(type_filter == "psychologist", "Психолог"), callback_data=f"{Callback.FILTER_TYPE}:psychologist")],
+            [at.InlineKeyboardButton(text=mark(type_filter == "all", "Все типы"), callback_data=f"{Callback.FILTER_TYPE}:all"),
+             at.InlineKeyboardButton(text=mark(specialist_filter == "all", "Все специалисты"), callback_data=f"{Callback.FILTER_SPECIALIST}:all")],
+            [at.InlineKeyboardButton(text=mark(time_filter == "all", "Любое время"), callback_data=f"{Callback.FILTER_TIME}:all")],
+            [at.InlineKeyboardButton(text=mark(time_filter == "next_month", "Ближайший месяц"), callback_data=f"{Callback.FILTER_TIME}:next_month"),
+             at.InlineKeyboardButton(text="Показать время", callback_data=Callback.FILTER_APPLY)],
             [at.InlineKeyboardButton(text="Сбросить", callback_data=Callback.FILTER_RESET)],
+            [at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)],
         ])
 
     # ---------------- слоты ----------------
@@ -170,10 +172,13 @@ class Keyboards:
             prev_page = max(1, page - 1)
             next_btn = []
             if page < total_pages:
-                next_btn = [at.InlineKeyboardButton(text="Показать ещё", callback_data=f"{Callback.SLOT_PAGE}:{page + 1}")]
-            rows.append([at.InlineKeyboardButton(text="Назад", callback_data=f"{Callback.SLOT_PAGE}:{prev_page}")] + next_btn)
+                next_btn = [at.InlineKeyboardButton(text="Далее →", callback_data=f"{Callback.SLOT_PAGE}:{page + 1}")]
+            previous = [at.InlineKeyboardButton(text="← Назад", callback_data=f"{Callback.SLOT_PAGE}:{prev_page}")] if page > 1 else []
+            rows.append(previous + next_btn)
             rows.append([at.InlineKeyboardButton(text="Сбросить фильтры", callback_data=Callback.FILTER_RESET)])
 
+        rows.extend([[at.InlineKeyboardButton(text="Изменить фильтры", callback_data="filter:back")],
+                     [at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)]])
         return at.InlineKeyboardMarkup(inline_keyboard=rows)
 
     # ---------------- мои записи ----------------
@@ -190,11 +195,15 @@ class Keyboards:
             status = booking.get("status", "unknown")
 
             label = f"{specialist} · {date} · {status}"
-            rows.append([at.InlineKeyboardButton(text=f"Записаться ещё раз: {label}", callback_data=f"{Callback.MY_BOOKING_RETRY}:{booking_id}")])
             if status in {"booked", "confirmed"}:
-                rows.append([at.InlineKeyboardButton(text="Отменить", callback_data=f"{Callback.MY_BOOKING_CANCEL}:{booking_id}")])
+                rows.append([at.InlineKeyboardButton(text=f"Отменить: {specialist} · {date}", callback_data=f"{Callback.MY_BOOKING_CANCEL}:{booking_id}")])
+            else:
+                rows.append([at.InlineKeyboardButton(text=f"Выбрать новое время: {specialist}", callback_data=f"booking:new:{booking_id}")])
 
-        rows.append([at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)])
+        rows.extend([[at.InlineKeyboardButton(text="Записаться", callback_data=Callback.MENU_BOOK)],
+                     [at.InlineKeyboardButton(text="Предстоящие записи", callback_data=Callback.MENU_MY_BOOKINGS),
+                      at.InlineKeyboardButton(text="История", callback_data="booking:history")],
+                     [at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)]])
         return at.InlineKeyboardMarkup(inline_keyboard=rows)
 
     # ---------------- очередь ----------------
@@ -208,14 +217,21 @@ class Keyboards:
             [at.InlineKeyboardButton(text="В главное меню", callback_data=Callback.MENU_BACK)],
         ])
 
-    def comment_keyboard(self):
-        return self._buttons([("Без комментария", "comment:skip")])
+    def comment_keyboard(self, token=None):
+        return self._buttons([("Без комментария", f"comment:skip:{token}" if token else "comment:skip"),
+                              ("Выбрать другое время", "comment:back")])
 
     def queue_join_keyboard(self, rows):
-        return self._buttons([("Встать в очередь: " + str(r["id"]), f"queue:join:{r['id']}") for r in rows])
+        from messenger.student_view import local_date
+        return self._buttons([("В очередь: " + str(r.get("specialist", "Специалист")) + " · " + local_date(r.get("start_at")), f"queue:join:{r['id']}") for r in rows])
+
+    def no_slots_keyboard(self):
+        return self._buttons([("Изменить фильтры", "filter:back"),
+                              ("Сбросить фильтры", "filter:reset")])
 
     def queue_entries_keyboard(self, rows):
-        return self._buttons([("Выйти из очереди: " + str(r["slot_id"]), f"queue:leave:{r['slot_id']}") for r in rows])
+        from messenger.student_view import local_date
+        return self._buttons([("Выйти: " + str(r.get("specialist", "Специалист")) + " · " + local_date(r.get("start_at")), f"queue:leave:{r['slot_id']}") for r in rows])
 
     def _buttons(self, buttons):
         import aiogram.types as at
@@ -235,11 +251,13 @@ class Keyboards:
         ])
 
     def staff_slots(self, slots):
+        from messenger.student_view import local_date
         buttons = [("Создать слот", "staff:create")]
         for slot in slots:
             if slot["status"] == "free":
-                buttons.extend([(f"Изменить №{slot['id']}", f"staff:edit:{slot['id']}"),
-                                (f"Удалить №{slot['id']}", f"staff:delete:{slot['id']}")])
+                label = local_date(slot.get("start_at"))
+                buttons.extend([(f"Изменить: {label}", f"staff:edit:{slot['id']}"),
+                                (f"Удалить: {label}", f"staff:delete:{slot['id']}")])
         return self._buttons(buttons)
 
     # ---------------- админ ----------------

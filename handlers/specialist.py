@@ -1,5 +1,6 @@
 """UI слотов Вовы: существующие операции сервиса Кирилла, без SQL."""
 from datetime import datetime
+import secrets
 from zoneinfo import ZoneInfo
 from aiogram import F, Router
 from aiogram.types import CallbackQuery
@@ -61,7 +62,7 @@ def create_router(ports=None):
             return
         await state.set_state(specialist.slot_form)
         await state.set_data({"operation": "create"})
-        await callback.message.answer(render("interval"), reply_markup=keyboards.staff_back())
+        await callback.message.answer(render("start_step"), reply_markup=keyboards.staff_back())
 
     @router.callback_query(F.data.regexp(r"^staff:(edit|delete):[0-9]+$"))
     async def action(callback, state):
@@ -82,7 +83,7 @@ def create_router(ports=None):
                 return
             await state.set_state(specialist.slot_form)
             await state.set_data({"operation": "edit", "slot_id": row["id"]})
-            await callback.message.answer(render("interval"), reply_markup=keyboards.staff_back())
+            await callback.message.answer(render("current_slot", row) + "\n\n" + render("start_step"), reply_markup=keyboards.staff_back())
         else:
             result = SlotService.delete(row["id"])
             await state.clear()
@@ -91,6 +92,26 @@ def create_router(ports=None):
 
     @router.message(specialist.slot_form, F.text)
     async def form(message, state):
+        data = await state.get_data()
+        if "\n" not in message.text and ";" not in message.text:
+            try:
+                value = datetime.strptime(message.text.strip(), "%Y-%m-%d %H:%M")
+            except ValueError:
+                await message.answer(render(Codes.INVALID) + "\n\n" + render("interval"), reply_markup=keyboards.staff_back())
+                return
+            if not data.get("draft_start"):
+                await state.update_data(draft_start=value.strftime("%Y-%m-%d %H:%M"))
+                await message.answer(render("end_step"), reply_markup=keyboards.staff_back())
+                return
+            start, end = interval(data["draft_start"] + ";" + message.text.strip())
+            if start >= end:
+                await message.answer(render(Codes.INVALID) + "\n" + render("end_step"))
+                return
+            token = secrets.token_hex(4)
+            await state.update_data(pending_interval=[start.strftime("%Y-%m-%d %H:%M"), end.strftime("%Y-%m-%d %H:%M")], save_token=token)
+            await message.answer(render("slot_preview", {"start_at": start, "end_at": end}),
+                                 reply_markup=keyboards._buttons([("Сохранить", f"staff:save:{token}"), ("Начать заново", "staff:restart")]))
+            return
         try:
             start, end = interval(message.text)
         except ValueError:
@@ -115,6 +136,22 @@ def create_router(ports=None):
         await state.clear()
         await message.answer(render(result.code, result.data))
         await show(message, state)
+
+    @router.callback_query(specialist.slot_form, F.data.startswith("staff:save:"))
+    async def save(callback, state):
+        await callback.answer()
+        data = await state.get_data()
+        if callback.data != f"staff:save:{data.get('save_token')}" or not data.get("pending_interval"):
+            await callback.message.answer(render(Codes.INVALID))
+            return
+        await form(callback.message.model_copy(update={"from_user": callback.from_user, "text": ";".join(data["pending_interval"])}), state)
+
+    @router.callback_query(specialist.slot_form, F.data == "staff:restart")
+    async def restart(callback, state):
+        await callback.answer()
+        data = await state.get_data()
+        await state.set_data({key: data[key] for key in ("operation", "slot_id") if key in data})
+        await callback.message.answer(render("start_step"), reply_markup=keyboards.staff_back())
 
     @router.message(specialist.slot_form)
     async def need_text(message):

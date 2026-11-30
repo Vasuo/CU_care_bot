@@ -178,7 +178,7 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.ports, "list_admins", side_effect=NotImplementedError):
             with self.assertLogs("cunitar.handlers", level="WARNING"):
                 await self.feed(2, "/admins")
-        self.assertTrue(any("подключ" in (t or "") for t in self.texts()))
+        self.assertTrue(any("временно недоступно" in (t or "") for t in self.texts()))
 
     async def test_edit_happy_path_and_guard_action(self):
         await self.feed(3, "/start")

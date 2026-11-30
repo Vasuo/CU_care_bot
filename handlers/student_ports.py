@@ -6,19 +6,28 @@ Production получает ConnectedStudentPorts с реальными репо
 status; записи дополнительно notified. user_id здесь — внутренний id студента.
 """
 class StudentPorts:
+    def __init__(self, test_service=None):
+        self.test_service = test_service
+
     def start_test(self, user_id):
         """ЗАГЛУШКА Кирилла: запуск TestService, без расчётов в handler.
 
         Локальное ожидание UI (ещё не контракт): Result(OK, {test_id,
         question: {id, text, options: [str, ...]}}) либо RECOMMENDATION.
         """
-        raise NotImplementedError("Кирилл: TestService.start пока не подключён")
+        service = getattr(self, "test_service", None)
+        if service is None:
+            raise NotImplementedError("Кирилл: TestService.start пока не подключён")
+        return service.start(user_id)
 
     def answer_test(self, user_id, test_id, question_id, answer_index):
         """ЗАГЛУШКА Кирилла: следующий вопрос или Result(RECOMMENDATION,
         {recommendation: mentor|psychologist|all}). Алгоритм принадлежит сервису.
         """
-        raise NotImplementedError("Кирилл: приём ответа TestService не подключён")
+        service = getattr(self, "test_service", None)
+        if service is None:
+            raise NotImplementedError("Кирилл: приём ответа TestService не подключён")
+        return service.save_answer(user_id, test_id, question_id, answer_index)
 
     def list_bookings(self, user_id):
         raise NotImplementedError("Передайте ConnectedStudentPorts")

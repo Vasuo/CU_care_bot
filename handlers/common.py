@@ -86,9 +86,10 @@ def event_action(event, state_name=None, state_data=None):
     }
     if value in exact:
         return exact[value]
-    for prefix, action in (("admin:report:", "reports"), ("staff:create", "slot_create"), ("staff:edit:", "slot_edit"),
+    for prefix, action in (("admin:report:", "reports"), ("admin:period:", "reports"), ("admin:bulk_", "bulk_create"), ("admin:template", "upload_lists"), ("staff:save:", "slot_edit"), ("staff:restart", "slot_edit"), ("staff:create", "slot_create"), ("staff:edit:", "slot_edit"),
                            ("staff:delete:", "slot_delete"), ("staff:slots", "slot_edit"),
-                           ("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:retry:", "book"),
+                           ("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:cancel_yes:", "cancel"), ("booking:retry:", "book"),
+                           ("booking:history", "my_bookings"), ("booking:new:", "book"),
                            ("queue:join:", "queue_join"), ("queue:leave", "queue_leave"),
                            ("filter:", "book"), ("page:", "book"),
                            ("slot:select:", "book"), ("comment:", "book")):
@@ -100,6 +101,7 @@ def event_action(event, state_name=None, state_data=None):
         return {"student:comment": "book", "student:test": "test_start",
                 "student:filters": "book", "admin:upload": "upload_lists",
                 "admin:bulk_create": "bulk_create", "admin:report": "reports",
+                "admin:report_period": "reports",
                 "specialist:slot_form": "slot_edit"}.get(state_name)
     return None
 
@@ -148,7 +150,14 @@ class ActionMiddleware(BaseMiddleware):
             return None
         except Exception:
             logger.exception("handler failed: user=%s", event.from_user.id)
-            # Ошибка одного update не завершает polling.
+            # Действие могло уже сохраниться: не предлагаем слепой повтор.
+            from messenger.student_view import render as render_student
+            target = event.message if isinstance(event, CallbackQuery) else event
+            try:
+                if target:
+                    await target.answer(render_student("unexpected"), reply_markup=keyboards.staff_back())
+            except Exception:
+                logger.warning("Unable to send failure notice")
             return None
 
 

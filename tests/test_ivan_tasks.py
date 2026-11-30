@@ -31,7 +31,8 @@ class IvanTasksTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_import_lists_accepts_bytes_and_saves_upload(self):
-        service = ListService(self.users, self.specialists, self.logs, self.root / "uploads")
+        service = ListService(self.users, self.specialists, self.logs, self.root / "uploads",
+                              conn_factory=lambda: connection(str(self.db)))
         ports = StaffPorts(list_service=service, repo_users=self.users,
                            user_service=UserService, db_path=str(self.db))
         content = ("full_name,course,stream,role,messenger_id\n"

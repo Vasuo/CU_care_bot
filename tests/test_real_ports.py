@@ -220,3 +220,158 @@ class RealPorts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seed_demo(self.path)["slots"], 70)
         self.assertEqual(seed_demo(self.path), {"specialists": 0, "slots": 0, "student": 0})
         self.assertEqual(len(self.slots.list_free(limit=100)), 70)
+
+    async def test_no_slots_does_not_offer_an_empty_queue(self):
+        self.slot(status="closed")
+        await self.open_slots()
+        from messenger.student_view import render
+        from services.results import render as business_render
+        self.assertIn(render("no_slots_or_queue"), self.texts())
+        self.assertNotIn(business_render(Codes.NO_SLOTS), self.texts())
+        self.assertNotIn(render("queue"), self.texts())
+        data = await self.state(1).get_data()
+        self.assertEqual(data["visible_slots"], [])
+        self.assertEqual(data["queue_slots"], [])
+        markup = self.bot.session.make_request.call_args.args[1].reply_markup
+        callbacks = [b.callback_data for line in markup.inline_keyboard for b in line]
+        self.assertIn("filter:back", callbacks)
+        self.assertFalse(any(value.startswith(("slot:select:", "queue:join:")) for value in callbacks))
+        await self.feed(callback="filter:back")
+        self.assertEqual(await self.state(1).get_state(), "student:filters")
+        await self.feed(callback="slot:select:1")
+        self.assertEqual(self.ports.list_bookings(self.student), [])
+
+    async def test_other_student_takes_slot_before_selection_or_confirmation(self):
+        for day, stage in ((1, "selection"), (2, "confirmation")):
+            with self.subTest(stage=stage):
+                slot = self.slot(day)
+                await self.open_slots()
+                if stage == "confirmation":
+                    await self.feed(callback=f"slot:select:{slot}")
+                    self.assertEqual(await self.state(1).get_state(), "student:comment")
+                self.assertEqual(BookingService.book(1, slot).code, Codes.BOOKED)
+                if stage == "selection":
+                    await self.feed(callback=f"slot:select:{slot}")
+                else:
+                    await self.feed(callback="comment:skip")
+                self.assertEqual(self.ports.list_bookings(self.student), [])
+                self.assertEqual(len(self.bookings.list_active_by_slot(slot)), 1)
+                self.assertEqual(await self.state(1).get_state(), "student:filters")
+                self.assertEqual((await self.state(1).get_data())["visible_slots"], [])
+        self.assertFalse(any("Вы записаны:" in (text or "") for text in self.texts()))
+
+    async def test_retry_of_cancelled_booking_cannot_take_occupied_slot(self):
+        slot = self.slot()
+        result = BookingService.book(self.student, slot)
+        bid = result.data["booking_id"]
+        self.assertEqual(BookingService.cancel(self.student, bid).code, Codes.OK)
+        self.assertEqual(BookingService.book(1, slot).code, Codes.BOOKED)
+        await self.feed(text="/start")
+        await self.feed(callback=f"booking:retry:{bid}")
+        self.assertEqual([r["status"] for r in self.ports.list_bookings(self.student)], ["cancelled"])
+        self.assertEqual(len(self.bookings.list_active_by_slot(slot)), 1)
+        self.assertFalse(any("Вы записаны:" in (text or "") for text in self.texts()))
+
+    async def test_old_comment_button_cannot_confirm_another_slot(self):
+        first, second = self.slot(1), self.slot(2)
+        await self.open_slots()
+        await self.feed(callback=f"slot:select:{first}")
+        old_token = (await self.state(1).get_data())["booking_token"]
+        await self.feed(callback="menu:back")
+        await self.open_slots()
+        await self.feed(callback=f"slot:select:{second}")
+        await self.feed(callback=f"comment:skip:{old_token}")
+        self.assertEqual(self.ports.list_bookings(self.student), [])
+        self.assertEqual(await self.state(1).get_state(), "student:comment")
+        await self.feed(callback="comment:skip")
+        self.assertEqual([r["slot_id"] for r in self.ports.list_bookings(self.student)], [second])
+        self.assertEqual(self.slots.get(first)["status"], "free")
+
+    async def test_retry_past_slot_does_not_create_booking(self):
+        slot = self.slots.create(self.sid, "2000-01-01T09:00:00Z", "2000-01-01T10:00:00Z")
+        bid = self.bookings.insert(slot_id=slot, student_id=self.student, status="cancelled")
+        await self.feed(text="/start")
+        await self.feed(callback=f"booking:retry:{bid}")
+        self.assertEqual(self.bookings.list_active_by_slot(slot), [])
+        self.assertEqual(self.slots.get(slot)["status"], "free")
+
+    async def test_slot_starting_while_entering_comment_is_rejected(self):
+        from datetime import datetime, timezone
+        class FutureClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2036, 1, 1, tzinfo=timezone.utc)
+        slot = self.slot()
+        await self.open_slots()
+        await self.feed(callback=f"slot:select:{slot}")
+        with patch("handlers.student.datetime", FutureClock):
+            await self.feed(callback="comment:skip")
+        self.assertEqual(self.ports.list_bookings(self.student), [])
+        self.assertEqual(self.slots.get(slot)["status"], "free")
+
+    async def test_repeated_cancel_does_not_release_other_students_booking(self):
+        slot = self.slot()
+        bid = BookingService.book(self.student, slot).data["booking_id"]
+        await self.feed(text="/start")
+        await self.feed(callback=f"booking:cancel:{bid}")
+        other_bid = BookingService.book(1, slot).data["booking_id"]
+        await self.feed(callback=f"booking:cancel:{bid}")
+        self.assertEqual(self.slots.get(slot)["status"], "booked")
+        self.assertEqual(self.bookings.get_by_id(other_bid)["status"], "booked")
+
+    async def test_slot_edited_during_comment_requires_new_selection(self):
+        slot = self.slot()
+        await self.open_slots()
+        await self.feed(callback=f"slot:select:{slot}")
+        self.slots.edit(slot, "2035-12-02T09:00:00+00:00", "2035-12-02T10:00:00+00:00")
+        await self.feed(callback="comment:skip")
+        self.assertEqual(self.ports.list_bookings(self.student), [])
+        self.assertEqual(await self.state(1).get_state(), "student:filters")
+        self.assertTrue(any("Время выбранного слота изменилось" in (text or "") for text in self.texts()))
+
+    async def test_service_rejects_past_and_exact_start_without_ui(self):
+        from datetime import datetime, timezone
+        now = datetime(2035, 12, 1, 9, tzinfo=timezone.utc)
+        BookingService.init(self.slots, self.bookings, clock=lambda: now)
+        slot = self.slot()
+        self.assertEqual(BookingService.book(self.student, slot).code, Codes.CLOSED)
+        BookingService.init(self.slots, self.bookings, clock=lambda: now.replace(hour=10))
+        self.assertEqual(BookingService.book(self.student, slot).code, Codes.CLOSED)
+        self.assertEqual(self.slots.get(slot)["status"], "free")
+        self.assertEqual(self.bookings.list_active_by_slot(slot), [])
+
+    async def test_service_repeated_cancel_preserves_new_booking_even_with_stale_read(self):
+        slot = self.slot()
+        bid = BookingService.book(self.student, slot).data["booking_id"]
+        old_active = self.bookings.get_by_id(bid)
+        self.assertEqual(BookingService.cancel(self.student, bid).code, Codes.OK)
+        new_bid = BookingService.book(1, slot).data["booking_id"]
+        self.assertEqual(BookingService.cancel(self.student, bid).code, Codes.OK)
+        cancelled = self.bookings.get_by_id(bid)
+        # Simulate a second cancellation that read the old active status before
+        # the first cancellation committed. Real SQL must still be conditional.
+        with patch.object(self.bookings, "get_by_id", side_effect=[old_active, cancelled]):
+            self.assertEqual(BookingService.cancel(self.student, bid).code, Codes.OK)
+        self.assertEqual(self.slots.get(slot)["status"], "booked")
+        self.assertEqual(self.bookings.get_by_id(new_bid)["status"], "booked")
+
+    async def test_service_does_not_cancel_terminal_or_foreign_booking(self):
+        for day, status in enumerate(("completed", "no_show"), 1):
+            slot = self.slot(day)
+            bid = self.bookings.insert(slot_id=slot, student_id=self.student, status=status)
+            self.assertEqual(BookingService.cancel(self.student, bid).code, Codes.CLOSED)
+            self.assertEqual(self.bookings.get_by_id(bid)["status"], status)
+        slot = self.slot(3)
+        bid = BookingService.book(1, slot).data["booking_id"]
+        self.assertEqual(BookingService.cancel(self.student, bid).code, Codes.FORBIDDEN)
+        self.assertEqual(self.slots.get(slot)["status"], "booked")
+
+    async def test_service_checks_time_again_in_atomic_slot_update(self):
+        slot = self.slot()
+        old = self.slots.get(slot)
+        with patch.object(self.slots, "get", return_value=old):
+            self.slots.edit(slot, "2000-01-01T09:00:00Z", "2000-01-01T10:00:00Z")
+            result = BookingService.book(self.student, slot)
+        self.assertNotEqual(result.code, Codes.BOOKED)
+        self.assertEqual(self.slots.get(slot)["status"], "free")
+        self.assertEqual(self.bookings.list_active_by_slot(slot), [])
