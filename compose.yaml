@@ -1,5 +1,6 @@
 services:
   bot:
+    container_name: cu_care_bot
     build: .
     restart: unless-stopped
     env_file: .env

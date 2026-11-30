@@ -10,7 +10,7 @@ from bot.corporate_runtime import CorporateSession, normalize_for_dispatcher, ru
 from bot.main import create_dispatcher
 from core.lists import ListService
 from core.reports import ReportService
-from db.database import init_db
+from db.database import init_db, connection
 from db.repo_users import RepoUsers
 from db.repo_specialists import SpecialistRepository
 from db.repo_logs import RepoLogs
@@ -27,8 +27,9 @@ class ServiceBindings(unittest.TestCase):
         self.users = RepoUsers(self.path)
         self.admin = self.users.create("900", "admin", "Admin")
         self.ports = ConnectedStaffPorts(
-            ListService(self.users, SpecialistRepository(self.path), RepoLogs(self.path), self.root / "uploads"),
-            ReportService(self.path, self.root / "reports"))
+            ListService(self.users, SpecialistRepository(self.path), RepoLogs(self.path), self.root / "uploads",
+                        conn_factory=lambda: connection(self.path)),
+            ReportService(conn_factory=lambda: connection(self.path), reports_dir=self.root / "reports"))
 
     def tearDown(self):
         self.temp.cleanup()

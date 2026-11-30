@@ -19,17 +19,7 @@ class ConnectedStudentPorts(StudentPorts):
         self.bookings = bookings
         self.tz = ZoneInfo(tz)
         # ЗАГЛУШКА зависимости Кирилла: реализацию TestService не создаём за него.
-        self.test_service = test_service
-
-    def start_test(self, user_id):
-        if self.test_service is None:
-            return super().start_test(user_id)
-        return self.test_service.start(user_id)
-
-    def answer_test(self, user_id, test_id, question_id, answer_index):
-        if self.test_service is None:
-            return super().answer_test(user_id, test_id, question_id, answer_index)
-        return self.test_service.save_answer(user_id, test_id, question_id, answer_index)
+        super().__init__(test_service=test_service)
 
     def skip_test(self, user_id, test_id):
         skip = getattr(self.test_service, "skip", None)

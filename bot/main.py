@@ -47,9 +47,9 @@ def create_dispatcher(adapter, deps=None, student_ports=None, staff_ports=None):
     return dp
 
 
-def _init_services(adapter):
+def _init_services(adapter, *, test_service=None):
     """Поднять БД, репозитории и сервисы. Возвращает deps для scheduler."""
-    from db.database import Database, init_db
+    from db.database import Database, init_db, connection
     from db.repo_users import RepoUsers
     from db.repo_slots import RepoSlots
     from db.repo_bookings import RepoBookings
@@ -80,21 +80,6 @@ def _init_services(adapter):
     repo_waitlist = RepoWaitlist(db)
     repo_logs = RepoLogs(db)
     repo_specialists = SpecialistRepository(db)
-    list_service = ListService(
-        repo_users, repo_specialists, repo_logs,
-        uploads_dir="uploads",
-    )
-    report_service = ReportService(
-        db_path=settings.DB_PATH,
-        reports_dir="reports",
-    )
-    staff_ports = StaffPorts(
-        list_service=list_service,
-        report_service=report_service,
-        user_service=UserService,
-        repo_users=repo_users,
-        db_path=settings.DB_PATH,
-    )
 
     UserService.init(db)
     BookingService.init(repo_slots, repo_bookings,
@@ -105,18 +90,20 @@ def _init_services(adapter):
                          repo_bookings=repo_bookings)
 
     from bot.port_bindings import ConnectedStaffPorts, ConnectedStudentPorts
-    from core.lists import ListService
-    from core.reports import ReportService
-    from db.repo_specialists import SpecialistRepository
     from db.repo_ui import UIRepository
     from pathlib import Path
 
     # Артефакты относятся к конкретной БД, а не к случайной рабочей директории.
     data_dir = Path(config.DB_PATH).resolve().parent
+    conn_factory = lambda db_path=config.DB_PATH: connection(db_path)
+    list_service = ListService(repo_users, repo_specialists, repo_logs, data_dir / "uploads",
+                               conn_factory=conn_factory)
+    report_service = ReportService(conn_factory=conn_factory, reports_dir=data_dir / "reports")
+    admin_ports = StaffPorts(repo_users=repo_users, user_service=UserService)
     staff_ports = ConnectedStaffPorts(
-        ListService(repo_users, SpecialistRepository(db), repo_logs, data_dir / "uploads"),
-        ReportService(config.DB_PATH, data_dir / "reports"),
-        specialists=SpecialistRepository(db), slots=repo_slots, tz=config.TZ,
+        list_service, report_service,
+        specialists=repo_specialists, slots=repo_slots, tz=config.TZ,
+        admins_provider=admin_ports.list_admins,
     )
 
     return {
@@ -129,14 +116,15 @@ def _init_services(adapter):
         "repo_specialists": repo_specialists,
         "list_service": list_service,
         "report_service": report_service,
-        "staff_ports": staff_ports,
         "user_service": UserService,
         "booking_service": BookingService,
         "slot_service": SlotService,
         "waitlist_service": WaitlistService,
         "adapter": adapter,
         "settings": config,
-        "student_ports": ConnectedStudentPorts(UIRepository(db), repo_bookings, tz=config.TZ),
+        # ЗАГЛУШКА Кирилла: передать готовый TestService, когда он появится.
+        "student_ports": ConnectedStudentPorts(UIRepository(db), repo_bookings, tz=config.TZ,
+                                               test_service=test_service),
         "staff_ports": staff_ports,
     }
 
@@ -144,13 +132,18 @@ def _init_services(adapter):
 async def main() -> int:
     adapter = None
     dp = None
+    deps = None
     try:
         adapter = create_adapter()
         if isinstance(adapter, CorporateAdapter) and (not adapter.corp_url or not adapter.corp_token):
             raise ValueError("Corporate transport requires CORP_URL and CORP_TOKEN")
         deps = _init_services(adapter)
         dp = create_dispatcher(adapter, deps=deps, staff_ports=deps["staff_ports"])
-        await dp.start_polling(adapter.bot, close_bot_session=False)
+        if isinstance(adapter, CorporateAdapter):
+            from bot.corporate_runtime import run_corporate
+            await run_corporate(dp, adapter)
+        else:
+            await dp.start_polling(adapter.bot, close_bot_session=False)
         return 0
     except Exception:
         logger.exception("Ошибка запуска бота")
@@ -160,6 +153,8 @@ async def main() -> int:
             await dp.storage.close()
         if adapter is not None:
             await adapter.close()
+        if deps:
+            deps["database"].close()
 
 
 if __name__ == "__main__":

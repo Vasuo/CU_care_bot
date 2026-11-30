@@ -100,6 +100,7 @@ def event_action(event, state_name=None, state_data=None):
         return {"student:comment": "book", "student:test": "test_start",
                 "student:filters": "book", "admin:upload": "upload_lists",
                 "admin:bulk_create": "bulk_create", "admin:report": "reports",
+                "admin:report_period": "reports",
                 "specialist:slot_form": "slot_edit"}.get(state_name)
     return None
 
