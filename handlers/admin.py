@@ -1,9 +1,10 @@
 """Админский UI Вовы: массовое создание, получение файла, /admins."""
 import io
 import logging
+import secrets
 from datetime import date, time, timedelta
 from aiogram import F, Router
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile
+from aiogram.types import CallbackQuery, FSInputFile, BufferedInputFile
 from aiogram.filters import Command
 from core.slots import BulkTemplate
 from handlers.states import admin
@@ -64,7 +65,35 @@ def create_router(ports=None):
         await state.clear()
         upload = callback.data == "admin:upload"
         await state.set_state(admin.upload if upload else admin.bulk_create)
-        await callback.message.answer(render("upload" if upload else "bulk"), reply_markup=keyboards.staff_back())
+        if upload:
+            await callback.message.answer(render("upload"), reply_markup=keyboards._buttons([("Скачать CSV-шаблон", "admin:template")]))
+            return
+        if callable(getattr(ports, "list_specialists", None)):
+            rows = ports.list_specialists()
+            if rows:
+                await state.update_data(bulk_specialists={str(row["id"]): row["full_name"] for row in rows})
+                await callback.message.answer(render("choose_specialist"), reply_markup=keyboards._buttons([
+                    (row["full_name"], f"admin:bulk_specialist:{row['id']}") for row in rows]))
+                return
+        await callback.message.answer(render("bulk"), reply_markup=keyboards.staff_back())
+
+    @router.callback_query(admin.upload, F.data == "admin:template")
+    async def template(callback):
+        await callback.answer()
+        await callback.message.answer_document(BufferedInputFile(
+            b"\xef\xbb\xbffull_name,course,stream,role,messenger_id\n", filename="users_template.csv"))
+        await callback.message.answer(render("template_hint"))
+
+    @router.callback_query(admin.bulk_create, F.data.startswith("admin:bulk_specialist:"))
+    async def bulk_specialist(callback, state):
+        await callback.answer()
+        sid = callback.data.split(":")[-1]
+        rows = (await state.get_data()).get("bulk_specialists", {})
+        if sid not in rows:
+            await callback.message.answer(render(Codes.INVALID))
+            return
+        await state.set_data({"bulk_fields": [sid], "bulk_name": rows[sid]})
+        await callback.message.answer(render("bulk_step", {"step": 1}), reply_markup=keyboards.staff_back())
 
     @router.message(admin.upload, F.document)
     async def document(message, state, adapter):
@@ -93,6 +122,39 @@ def create_router(ports=None):
     @router.message(admin.bulk_create, F.text)
     async def bulk(message, state):
         actor = UserService.get_by_messenger_id(message.from_user.id)["id"]
+        data = await state.get_data()
+        fields = data.get("bulk_fields")
+        if fields and len(message.text.splitlines()) < 7 and len(message.text.split(";")) < 7:
+            if len(fields) >= 7:
+                await message.answer(render("bulk_preview", {"fields": fields, "specialist": data["bulk_name"]}))
+                return
+            value = message.text.strip()
+            step = len(fields)
+            try:
+                if step in (1, 2):
+                    date.fromisoformat(value)
+                elif step in (3, 4):
+                    time.fromisoformat(value)
+                elif step == 5:
+                    if not 0 < int(value) <= 1440:
+                        raise ValueError()
+                elif not value or any(int(day) not in range(1, 8) for day in value.split(",")):
+                    raise ValueError()
+                updated = fields + [value]
+                if len(updated) == 7:
+                    bulk_template("\n".join(updated), actor)
+            except ValueError:
+                await message.answer(render(Codes.INVALID) + "\n" + render("bulk_step", {"step": step}))
+                return
+            await state.update_data(bulk_fields=updated)
+            if len(updated) < 7:
+                await message.answer(render("bulk_step", {"step": len(updated)}), reply_markup=keyboards.staff_back())
+                return
+            token = secrets.token_hex(4)
+            await state.update_data(bulk_token=token)
+            await message.answer(render("bulk_preview", {"fields": updated, "specialist": data["bulk_name"]}),
+                                 reply_markup=keyboards._buttons([("Создать слоты", f"admin:bulk_save:{token}"), ("Начать заново", "admin:create_slots")]))
+            return
         try:
             template = bulk_template(message.text, actor)
         except (ValueError, OverflowError):
@@ -103,10 +165,22 @@ def create_router(ports=None):
         results = SlotService.bulk_create(template)
         created = sum(r.code == Codes.OK for r in results)
         await message.answer(render("bulk_result", {"created": created, "total": len(results)}))
+        errors = {}
         for result in results:
             if result.code != Codes.OK:
-                # CONFLICT пока отсутствует в render Васко: не вводим свой бизнес-код/текст.
-                await message.answer(render(result.code, result.data))
+                errors[result.code] = (errors.get(result.code, (0, result))[0] + 1, result)
+        if errors:
+            await message.answer("\n".join(render("bulk_error", {"count": count, "reason": render(result.code, result.data)})
+                                           for count, result in errors.values()))
+
+    @router.callback_query(admin.bulk_create, F.data.startswith("admin:bulk_save:"))
+    async def bulk_save(callback, state):
+        await callback.answer()
+        data = await state.get_data()
+        if callback.data != f"admin:bulk_save:{data.get('bulk_token')}" or len(data.get("bulk_fields", [])) != 7:
+            await callback.message.answer(render(Codes.INVALID))
+            return
+        await bulk(callback.message.model_copy(update={"from_user": callback.from_user, "text": "\n".join(data["bulk_fields"])}), state)
 
     @router.message(admin.bulk_create)
     async def bulk_text(message):
@@ -127,11 +201,21 @@ def create_router(ports=None):
             await callback.message.answer(render(Codes.INVALID))
             return
         await state.set_data({"report_kind": kind})
-        await callback.message.answer(render("report_period"), reply_markup=keyboards.staff_back())
+        await callback.message.answer(render("report_period"), reply_markup=keyboards._buttons([
+            ("Последние 7 дней", "admin:period:7"), ("Последние 30 дней", "admin:period:30")]))
+
+    @router.callback_query(admin.report_period, F.data.in_({"admin:period:7", "admin:period:30"}))
+    async def period(callback, state):
+        await callback.answer()
+        end = date.today()
+        start = end - timedelta(days=int(callback.data.split(":")[-1])-1)
+        await report_input(callback.message.model_copy(update={"from_user": callback.from_user, "text": f"{start} {end}"}), state)
 
     @router.message(admin.report_period, F.text)
     async def report_input(message, state):
         raw = message.text.strip()
+        # Сохраняем добавленные командой варианты периода: две даты через ;
+        # либо последние 30 дней. Остальной UI работает через порт.
         if raw == "30":
             end = date.today()
             raw = f"{end - timedelta(days=29)} {end}"

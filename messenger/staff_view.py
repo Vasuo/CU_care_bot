@@ -1,7 +1,7 @@
 """Тексты UI персонала; бизнес-отказы делегируются render Васко."""
 from services.results import render as render_result
 from services.settings import settings
-from messenger.student_view import local_date
+from messenger.student_view import local_date, STATUS
 
 TEXT = {
     "report_prompt": "Выберите отчёт:",
@@ -47,7 +47,11 @@ TEXT = {
         "Отсутствующие в списке пользователи будут деактивированы; "
         "включите в файл действующего администратора."
     ),
-    "unavailable": "Обработка файла или другой необходимый сервис пока не подключён.",
+    "unavailable": "Это действие временно недоступно. Попробуйте позже или вернитесь в главное меню.",
+    "start_step": "Шаг 1 из 2. Отправьте начало слота: ГГГГ-ММ-ДД ЧЧ:ММ. Часовой пояс: {tz}. Можно также отправить начало и конец одним сообщением, каждое с новой строки.",
+    "end_step": "Шаг 2 из 2. Отправьте конец слота: ГГГГ-ММ-ДД ЧЧ:ММ. Часовой пояс: {tz}.",
+    "choose_specialist": "Выберите специалиста для создания расписания:",
+    "template_hint": "Заполните CSV-шаблон и отправьте полный список пользователей. Сохраните в нём действующего администратора.",
     "admins": "Администраторы:",
     "busy": "Сценарий уже открыт. Завершите его или вернитесь в меню.",
 }
@@ -57,9 +61,21 @@ def render(code, data=None):
     if code in TEXT:
         return TEXT[code].format(tz=settings.TZ)
     if code == "slot":
-        return f"№{data['id']} · {local_date(data['start_at'])} — {local_date(data['end_at'])} · {data['status']}"
+        return f"№{data['id']} · {local_date(data['start_at'])} — {local_date(data['end_at'])} · {STATUS.get(data['status'], '')}"
+    if code == "slot_preview":
+        return f"Проверьте время: {local_date(data['start_at'])} — {local_date(data['end_at'])}.\nСохранить слот?"
+    if code == "current_slot":
+        return "Текущее время:\n" + render("slot", data)
+    if code == "bulk_step":
+        prompts = ["", "Первая дата: ГГГГ-ММ-ДД", "Последняя дата: ГГГГ-ММ-ДД", "Начало рабочего интервала: ЧЧ:ММ", "Конец рабочего интервала: ЧЧ:ММ", "Длительность слота в минутах", "Дни недели через запятую: 1 — пн, …, 7 — вс"]
+        return f"Шаг {data['step']} из 6. {prompts[data['step']]}"
+    if code == "bulk_preview":
+        fields = data["fields"]
+        return f"Проверьте расписание:\n{data['specialist']}\n{fields[1]} — {fields[2]}\n{fields[3]}–{fields[4]}, по {fields[5]} мин.\nДни недели: {fields[6]}\nЧасовой пояс: {settings.TZ}.\nСоздать слоты?"
     if code == "admin_row":
         return f"{data['id']} · {data.get('full_name', '')}"
     if code == "bulk_result":
         return f"Создано: {data['created']}. Всего результатов: {data['total']}."
+    if code == "bulk_error":
+        return f"{data['count']} слотов: {data['reason']}"
     return render_result(code, data)

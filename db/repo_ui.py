@@ -9,6 +9,13 @@ class UIRepository:
     def __init__(self, db):
         self.db_path = getattr(db, "db_path", db)
 
+    def list_specialists(self):
+        with connection(self.db_path) as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT sp.id, u.full_name, sp.type FROM specialists sp "
+                "JOIN users u ON u.id=sp.user_id WHERE u.active=1 AND u.role='specialist' "
+                "ORDER BY u.full_name, sp.id")]
+
     def list_bookings(self, student_id):
         with connection(self.db_path) as conn:
             return [dict(row) for row in conn.execute(

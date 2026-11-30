@@ -65,6 +65,10 @@ def local_times(row, tz):
 
 
 class ConnectedStaffPorts(StaffPorts):
+    def list_specialists(self):
+        from db.repo_ui import UIRepository
+        return UIRepository(self.specialists.db_path).list_specialists()
+
     def __init__(self, list_service, report_service, *, specialists=None, slots=None,
                  tz="Europe/Moscow", admins_provider=None):
         self.list_service = list_service
