@@ -140,3 +140,120 @@ class UserExperience(unittest.IsolatedAsyncioTestCase):
                 self.assertLogs("cunitar.handlers", level="ERROR"):
             await self.feed(callback="comment:skip")
         self.assertTrue(any("Не удалось выполнить действие" in (text or "") for text in self.texts()))
+
+    async def test_bulk_rejects_invalid_dates_and_times_on_the_current_step(self):
+        await self.feed(2, "/start")
+        await self.feed(2, callback="admin:create_slots")
+        await self.feed(2, callback=f"admin:bulk_specialist:{self.sid}")
+        await self.feed(2, "2035-12-03")
+        for invalid in ("2035-12-01", "2037-12-03"):
+            await self.feed(2, invalid)
+            self.assertEqual((await self.state(2).get_data())["bulk_fields"], [str(self.sid), "2035-12-03"])
+            self.assertIn("Шаг 2 из 6", self.texts()[-1])
+        await self.feed(2, "2035-12-03")
+        await self.feed(2, "10:00+03:00")
+        self.assertIn("Шаг 3 из 6", self.texts()[-1])
+        await self.feed(2, "10:00")
+        for invalid in ("09:00", "10:00", "12:00+03:00"):
+            await self.feed(2, invalid)
+            self.assertEqual(len((await self.state(2).get_data())["bulk_fields"]), 4)
+            self.assertIn("Шаг 4 из 6", self.texts()[-1])
+        for value in ("12:00", "60", "1,2,3,4,5,6,7"):
+            await self.feed(2, value)
+        token = (await self.state(2).get_data())["bulk_token"]
+        await self.feed(2, callback=f"admin:bulk_save:{token}")
+        self.assertEqual(len(self.staff.list_slots(self.sid)), 2)
+
+    async def test_bulk_back_preserves_previous_answers_and_rejects_stale_buttons(self):
+        await self.feed(2, "/start")
+        await self.feed(2, callback="admin:create_slots")
+        await self.feed(2, callback=f"admin:bulk_specialist:{self.sid}")
+        await self.feed(2, "2035-12-03")
+        back = next(b.callback_data for b in self.buttons() if b.text == "Назад")
+        await self.feed(2, callback=back)
+        self.assertEqual((await self.state(2).get_data())["bulk_fields"], [str(self.sid)])
+        await self.feed(2, "2035-12-04")
+        await self.feed(2, callback=back)
+        self.assertEqual((await self.state(2).get_data())["bulk_fields"], [str(self.sid), "2035-12-04"])
+        for value in ("2035-12-04", "10:00", "12:00", "60", "1,2,3,4,5,6,7"):
+            await self.feed(2, value)
+        data = await self.state(2).get_data()
+        await self.feed(2, callback=f"admin:bulk_back:{data['bulk_step_token']}")
+        self.assertEqual((await self.state(2).get_data())["bulk_fields"], data["bulk_fields"][:-1])
+        await self.feed(2, callback=f"admin:bulk_save:{data['bulk_token']}")
+        self.assertEqual(self.staff.list_slots(self.sid), [])
+        await self.feed(2, "1,2,3,4,5,6,7")
+        token = (await self.state(2).get_data())["bulk_token"]
+        await self.feed(2, callback=f"admin:bulk_save:{token}")
+        self.assertEqual(len(self.staff.list_slots(self.sid)), 2)
+
+    async def test_invalid_specialist_correction_invalidates_previous_preview(self):
+        await self.feed(3, "/start")
+        await self.feed(3, callback="staff:create")
+        await self.feed(3, "2035-12-01 12:00")
+        for invalid in ("2035-12-01 11:00", "ошибка", "неверно;неверно"):
+            await self.feed(3, "2035-12-01 13:00")
+            token = (await self.state(3).get_data())["save_token"]
+            await self.feed(3, invalid)
+            await self.feed(3, callback=f"staff:save:{token}")
+            self.assertEqual(self.staff.list_slots(self.sid), [])
+            self.assertEqual(await self.state(3).get_state(), "specialist:slot_form")
+        await self.feed(3, "2035-12-01 14:00")
+        token = (await self.state(3).get_data())["save_token"]
+        await self.feed(3, callback=f"staff:save:{token}")
+        rows = self.staff.list_slots(self.sid)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["end_at"].hour, 14)
+
+    async def test_invalid_specialist_edit_does_not_save_previous_preview(self):
+        slot = self.slot()
+        original = self.staff.list_slots(self.sid)[0]
+        await self.feed(3, "/start")
+        await self.feed(3, callback=f"staff:edit:{slot}")
+        await self.feed(3, "2035-12-01 14:00")
+        await self.feed(3, "2035-12-01 15:00")
+        token = (await self.state(3).get_data())["save_token"]
+        await self.feed(3, "2035-12-01 13:00")
+        await self.feed(3, callback=f"staff:save:{token}")
+        self.assertEqual(self.staff.list_slots(self.sid)[0], original)
+        await self.feed(3, "2035-12-01 16:00")
+        token = (await self.state(3).get_data())["save_token"]
+        await self.feed(3, callback=f"staff:save:{token}")
+        self.assertEqual(self.staff.list_slots(self.sid)[0]["end_at"].hour, 16)
+
+    async def test_type_filters_specialists_and_rejects_old_incompatible_choice(self):
+        self.slot()
+        user = self.users.create("6", "specialist", "Psychologist Name")
+        sid = self.specialists.create(user, "psychologist")
+        available = self.slot(2, specialist_id=sid)
+        await self.open_slots()
+        await self.feed(callback="filter:type:psychologist")
+        actions = [b.callback_data for b in self.buttons()]
+        self.assertIn(f"filter:specialist:{sid}", actions)
+        self.assertNotIn(f"filter:specialist:{self.sid}", actions)
+        await self.feed(callback=f"filter:specialist:{self.sid}")
+        self.assertEqual((await self.state(1).get_data())["specialist"], "all")
+        await self.feed(callback=f"filter:specialist:{sid}")
+        await self.feed(callback="filter:apply")
+        self.assertEqual((await self.state(1).get_data())["visible_slots"], [available])
+        await self.feed(callback="filter:type:all")
+        self.assertIn(f"filter:specialist:{self.sid}", [b.callback_data for b in self.buttons()])
+
+    async def test_past_active_bookings_offer_new_time_in_history(self):
+        past_ids = []
+        for day, status in ((1, "booked"), (2, "confirmed")):
+            slot = self.slots.create(self.sid, f"2020-12-{day:02d}T09:00:00+00:00",
+                                     f"2020-12-{day:02d}T10:00:00+00:00", self.specialist_user, "booked")
+            past_ids.append(self.bookings.insert(slot_id=slot, student_id=self.student, status=status))
+        upcoming = BookingService.book(self.student, self.slot()).data["booking_id"]
+        await self.feed(text="/start")
+        await self.feed(callback="menu:my_bookings")
+        self.assertIn(f"booking:cancel:{upcoming}", [b.callback_data for b in self.buttons()])
+        await self.feed(callback="booking:history")
+        actions = [b.callback_data for b in self.buttons()]
+        for bid in past_ids:
+            self.assertIn(f"booking:new:{bid}", actions)
+            self.assertNotIn(f"booking:cancel:{bid}", actions)
+        await self.feed(callback=f"booking:new:{past_ids[0]}")
+        self.assertEqual(await self.state(1).get_state(), "student:filters")
+        self.assertEqual(len(self.ports.list_bookings(self.student)), 3)

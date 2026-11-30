@@ -183,7 +183,7 @@ class Keyboards:
 
     # ---------------- мои записи ----------------
 
-    def my_bookings_keyboard(self, bookings: list[dict[str, Any]]) -> Any:
+    def my_bookings_keyboard(self, bookings: list[dict[str, Any]], *, history: bool = False) -> Any:
         """Список записей с кнопками «Отменить» / «Записаться ещё раз»."""
         import aiogram.types as at
 
@@ -194,8 +194,8 @@ class Keyboards:
             date = booking.get("date", "")
             status = booking.get("status", "unknown")
 
-            label = f"{specialist} · {date} · {status}"
-            if status in {"booked", "confirmed"}:
+            # В истории бывают прошедшие записи с ещё не обновлённым статусом.
+            if not history and status in {"booked", "confirmed"}:
                 rows.append([at.InlineKeyboardButton(text=f"Отменить: {specialist} · {date}", callback_data=f"{Callback.MY_BOOKING_CANCEL}:{booking_id}")])
             else:
                 rows.append([at.InlineKeyboardButton(text=f"Выбрать новое время: {specialist}", callback_data=f"booking:new:{booking_id}")])

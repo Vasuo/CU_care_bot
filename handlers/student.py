@@ -160,9 +160,13 @@ def create_router(ports=None):
         data = await state.get_data()
         try:
             # Сервис Кирилла может пока зависеть от заглушки репозитория Ивана.
-            rows = free_slots(query_filters({}))
+            rows = free_slots(query_filters({"type": data.get("type", "all")}))
         except NotImplementedError:
             rows = []
+        # Старые кнопки другого типа не должны создавать несовместимый фильтр.
+        await state.update_data(filter_specialists=sorted({
+            str(r["specialist_id"]) for r in rows if r.get("specialist_id") is not None
+        }))
         await screen(event, render("filters"), keyboards.filters_keyboard(
             data.get("specialist", "all"), data.get("time", "all"), specialists=rows, type_filter=data.get("type", "all")))
 
@@ -275,6 +279,11 @@ def create_router(ports=None):
             (parts[1] == "type" and parts[2] in {"all", "mentor", "psychologist"}) or
             (parts[1] == "time" and parts[2] in {"all", "next_month"}) or
             (parts[1] == "specialist" and (parts[2] == "all" or parts[2].isdigit()))):
+            if parts[1] == "specialist" and parts[2] != "all":
+                if parts[2] not in (await state.get_data()).get("filter_specialists", []):
+                    await reply(callback, render(Codes.INVALID))
+                    await show_filters(callback, state)
+                    return
             await state.update_data({parts[1]: parts[2]}, visible_slots=[], queue_slots=[])
             if parts[1] == "type":
                 await state.update_data(specialist="all")
@@ -370,7 +379,7 @@ def create_router(ports=None):
         rows = [row for row in rows if (row.get("status") not in {"booked", "confirmed"} or past_slot(row)) == history]
         display = [dict(row, date=local_date(row.get("start_at"))) for row in rows]
         text = render("history" if history else "bookings") + "\n\n" + ("\n\n".join(render("row", r) for r in rows) or render("history_empty" if history else "bookings_empty"))
-        keyboard = keyboards.my_bookings_keyboard(display)
+        keyboard = keyboards.my_bookings_keyboard(display, history=history)
         if edit:
             await refresh(event, adapter, text, keyboard)
         else:

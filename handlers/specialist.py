@@ -93,6 +93,8 @@ def create_router(ports=None):
     @router.message(specialist.slot_form, F.text)
     async def form(message, state):
         data = await state.get_data()
+        # Любая правка, в том числе ошибочная, отменяет прежнее подтверждение.
+        await state.update_data(pending_interval=None, save_token=None)
         if "\n" not in message.text and ";" not in message.text:
             try:
                 value = datetime.strptime(message.text.strip(), "%Y-%m-%d %H:%M")

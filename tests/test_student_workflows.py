@@ -243,7 +243,7 @@ class StudentWorkflows(unittest.IsolatedAsyncioTestCase):
                     check.assert_awaited_with(1, "test_start")
                 self.assertEqual(answer.call_args.args, (1, "test-session", index, 1))
         self.assertEqual(await self.state(1).get_state(), "student:filters")
-        self.assertEqual(await self.state(1).get_data(), {"type": "mentor"})
+        self.assertEqual(await self.state(1).get_data(), {"type": "mentor", "filter_specialists": ["10"]})
         await self.feed(callback="filter:type:psychologist")
         self.assertEqual((await self.state(1).get_data())["type"], "psychologist")
 

@@ -48,6 +48,21 @@ def create_router(ports=None):
     router.message.filter(F.from_user.id.func(is_admin))
     router.callback_query.filter(F.from_user.id.func(is_admin))
 
+    async def show_bulk_step(message, state):
+        data = await state.get_data()
+        fields = data["bulk_fields"]
+        token = secrets.token_hex(4)
+        await state.update_data(bulk_step_token=token)
+        back = ("Назад", f"admin:bulk_back:{token}") if len(fields) > 1 else ("Выбрать специалиста", "admin:create_slots")
+        if len(fields) == 7:
+            await state.update_data(bulk_token=token)
+            await message.answer(render("bulk_preview", {"fields": fields, "specialist": data["bulk_name"]}),
+                                 reply_markup=keyboards._buttons([("Создать слоты", f"admin:bulk_save:{token}"), back,
+                                                                  ("Начать заново", "admin:create_slots")]))
+        else:
+            await message.answer(render("bulk_step", {"step": len(fields)}),
+                                 reply_markup=keyboards._buttons([back]))
+
     @router.message(Command("admins", ignore_mention=True))
     @router.callback_query(F.data == "admin:users")
     async def admins(event, state):
@@ -93,7 +108,19 @@ def create_router(ports=None):
             await callback.message.answer(render(Codes.INVALID))
             return
         await state.set_data({"bulk_fields": [sid], "bulk_name": rows[sid]})
-        await callback.message.answer(render("bulk_step", {"step": 1}), reply_markup=keyboards.staff_back())
+        await show_bulk_step(callback.message, state)
+
+    @router.callback_query(admin.bulk_create, F.data.startswith("admin:bulk_back:"))
+    async def bulk_back(callback, state):
+        await callback.answer()
+        data = await state.get_data()
+        fields = data.get("bulk_fields", [])
+        if callback.data != f"admin:bulk_back:{data.get('bulk_step_token')}" or len(fields) <= 1:
+            await callback.message.answer(render(Codes.INVALID))
+            return
+        # Удаляем исправляемое поле и старое подтверждение. Предыдущие ответы сохраняются.
+        await state.update_data(bulk_fields=fields[:-1], bulk_token=None)
+        await show_bulk_step(callback.message, state)
 
     @router.message(admin.upload, F.document)
     async def document(message, state, adapter):
@@ -126,15 +153,19 @@ def create_router(ports=None):
         fields = data.get("bulk_fields")
         if fields and len(message.text.splitlines()) < 7 and len(message.text.split(";")) < 7:
             if len(fields) >= 7:
-                await message.answer(render("bulk_preview", {"fields": fields, "specialist": data["bulk_name"]}))
+                await show_bulk_step(message, state)
                 return
             value = message.text.strip()
             step = len(fields)
             try:
                 if step in (1, 2):
-                    date.fromisoformat(value)
+                    parsed = date.fromisoformat(value)
+                    if step == 2 and not 0 <= (parsed - date.fromisoformat(fields[1])).days <= 366:
+                        raise ValueError()
                 elif step in (3, 4):
-                    time.fromisoformat(value)
+                    parsed = time.fromisoformat(value)
+                    if parsed.tzinfo is not None or (step == 4 and parsed <= time.fromisoformat(fields[3])):
+                        raise ValueError()
                 elif step == 5:
                     if not 0 < int(value) <= 1440:
                         raise ValueError()
@@ -144,16 +175,11 @@ def create_router(ports=None):
                 if len(updated) == 7:
                     bulk_template("\n".join(updated), actor)
             except ValueError:
-                await message.answer(render(Codes.INVALID) + "\n" + render("bulk_step", {"step": step}))
+                await message.answer(render(Codes.INVALID))
+                await show_bulk_step(message, state)
                 return
             await state.update_data(bulk_fields=updated)
-            if len(updated) < 7:
-                await message.answer(render("bulk_step", {"step": len(updated)}), reply_markup=keyboards.staff_back())
-                return
-            token = secrets.token_hex(4)
-            await state.update_data(bulk_token=token)
-            await message.answer(render("bulk_preview", {"fields": updated, "specialist": data["bulk_name"]}),
-                                 reply_markup=keyboards._buttons([("Создать слоты", f"admin:bulk_save:{token}"), ("Начать заново", "admin:create_slots")]))
+            await show_bulk_step(message, state)
             return
         try:
             template = bulk_template(message.text, actor)
