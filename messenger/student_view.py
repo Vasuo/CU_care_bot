@@ -23,6 +23,8 @@ TEXT = {
     "queue_empty": "Вы пока не состоите в очереди. Если подходящее время занято, можно записаться в очередь при выборе времени.",
     "cancel_prompt": "Отменить эту запись?",
     "unexpected": "Не удалось выполнить действие. Откройте меню и проверьте результат перед повторной попыткой.",
+    "stale": "Этот экран устарел. Текущий ввод сохранён: продолжите на последнем экране или откройте актуальный список кнопкой ниже.",
+    "booking_next": "Посмотреть запись или вернуться в меню:",
 }
 
 STATUS = {"booked": "Записаны", "confirmed": "Подтверждено", "cancelled": "Отменено",
@@ -44,6 +46,13 @@ def local_date(value):
 
 def render(code, data=None):
     data = data or {}
+    if code == "page":
+        return f"Страница {data['page']} из {data['pages']}"
+    if code == "selected_slot":
+        return (f"Вы выбрали: {data.get('specialist', '')}\n"
+                f"{TYPES.get(data.get('specialist_type'), '')}\n"
+                f"{local_date(data.get('start_at'))} — {local_date(data.get('end_at'))}\n"
+                f"Часовой пояс: {settings.TZ}.\n\n" + TEXT["comment"])
     if code == "slots_page":
         return f"Выберите время. Страница {data['page']} из {data['pages']}:"
     if code == "RECOMMENDATION":

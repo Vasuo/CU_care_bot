@@ -7,6 +7,7 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery
 from handlers.states import student
 from handlers.student_ports import StudentPorts
+from handlers.ui import paginate, time_key, prompt, retire_prompt, stale_notice
 from messenger.keyboards import keyboards
 from messenger.student_view import render, local_date
 from services.booking_service import BookingService
@@ -131,7 +132,7 @@ def create_router(ports=None):
     ports = ports if ports is not None else StudentPorts()
     router = Router(name="student")
 
-    async def slots(event, state, page=1):
+    async def slots(event, state, page=1, queue_page=1):
         data = await state.get_data()
         rows = ordered_slots(free_slots(query_filters(data)))
         pages = max(1, (len(rows) + 9) // 10)
@@ -149,9 +150,11 @@ def create_router(ports=None):
             if not candidates:
                 await reply(event, render("no_slots_or_queue"), keyboards.no_slots_keyboard())
                 return
+            candidates, queue_page, queue_pages = paginate(sorted(candidates, key=time_key), queue_page)
             await state.update_data(queue_slots=[r["id"] for r in candidates])
             await reply(event, render(Codes.NO_SLOTS))
-            await reply(event, render("queue"), keyboards.queue_join_keyboard(candidates))
+            await screen(event, render("queue") + "\n" + render("page", {"page": queue_page, "pages": queue_pages}),
+                         keyboards.queue_join_keyboard(candidates, queue_page, queue_pages))
             return
         display = [dict(r, date=local_date(r.get("start_at")), time="") for r in rows[(page-1)*10:page*10]]
         await screen(event, render("slots_page", {"page": page, "pages": pages}), keyboards.slots_page_keyboard(display, page, pages))
@@ -174,12 +177,13 @@ def create_router(ports=None):
         data = await state.get_data()
         question = data.get("question")
         if not question:
-            await reply(event, render("test"), keyboards.skip_test_keyboard())
+            await prompt(event, state, render("test"), keyboards.skip_test_keyboard())
             return
-        await reply(event, render("question", question), keyboards.test_question_keyboard(
+        await prompt(event, state, render("question", question), keyboards.test_question_keyboard(
             question["options"], data["question_token"]))
 
     async def apply_test_result(event, state, result):
+        await retire_prompt(event, state)
         data = result.data or {}
         if result.code == Codes.RECOMMENDATION:
             recommendation = data.get("recommendation", "all")
@@ -214,6 +218,7 @@ def create_router(ports=None):
         if await state.get_state():
             await reply(event, render("busy"))
             return
+        await retire_prompt(event, state)
         await state.clear()
         await state.set_state(student.test)
         try:
@@ -234,6 +239,7 @@ def create_router(ports=None):
             if result.code not in {Codes.OK, Codes.TEST_SKIPPED}:
                 await reply(callback, render(result.code, result.data))
                 return
+        await retire_prompt(callback, state)
         await state.set_data({})
         await state.set_state(student.filters)
         await reply(callback, render(Codes.TEST_SKIPPED))
@@ -258,7 +264,7 @@ def create_router(ports=None):
     @router.callback_query(F.data.startswith("test:answer:"))
     async def stale_test_answer(callback):
         await acknowledge(callback)
-        await reply(callback, render(Codes.INVALID))
+        await stale_notice(callback)
 
     @router.message(student.test, ~F.text.in_(LIST_MENU_TEXTS))
     async def repeat_question(message, state):
@@ -281,7 +287,7 @@ def create_router(ports=None):
             (parts[1] == "specialist" and (parts[2] == "all" or parts[2].isdigit()))):
             if parts[1] == "specialist" and parts[2] != "all":
                 if parts[2] not in (await state.get_data()).get("filter_specialists", []):
-                    await reply(callback, render(Codes.INVALID))
+                    await stale_notice(callback)
                     await show_filters(callback, state)
                     return
             await state.update_data({parts[1]: parts[2]}, visible_slots=[], queue_slots=[])
@@ -302,7 +308,7 @@ def create_router(ports=None):
         await acknowledge(callback)
         slot_id = int(callback.data.split(":")[-1])
         if slot_id not in (await state.get_data()).get("visible_slots", []):
-            await reply(callback, render(Codes.INVALID))
+            await stale_notice(callback)
             return
         rows = free_slots(query_filters(await state.get_data()))
         row = next((r for r in rows if r["id"] == slot_id), None)
@@ -313,7 +319,7 @@ def create_router(ports=None):
         token = secrets.token_hex(4)
         await state.update_data(slot_id=slot_id, selected=row, queue_slots=[], booking_token=token)
         await state.set_state(student.comment)
-        await reply(callback, render("comment"), keyboards.comment_keyboard(token))
+        await prompt(callback, state, render("selected_slot", row), keyboards.comment_keyboard(token))
 
     @router.message(student.comment, F.text, ~F.text.in_(LIST_MENU_TEXTS))
     @router.callback_query(student.comment, F.data.startswith("comment:skip"))
@@ -321,7 +327,7 @@ def create_router(ports=None):
         await acknowledge(event)
         data = await state.get_data()
         if isinstance(event, CallbackQuery) and event.data != f"comment:skip:{data.get('booking_token')}":
-            await reply(event, render(Codes.INVALID))
+            await stale_notice(event)
             return
         comment = None if isinstance(event, CallbackQuery) else event.text
         changed = False
@@ -336,11 +342,13 @@ def create_router(ports=None):
                 result = Result(Codes.INVALID)
             else:
                 result = BookingService.book(uid(event), data["slot_id"], comment)
+        await retire_prompt(event, state)
         await state.clear()
         text = (booking_text(data.get("selected", {}), result.data) if result.code == Codes.BOOKED
                 else render("slot_changed") if changed else render(result.code, result.data))
         if result.code == Codes.BOOKED:
             await notify(adapter, ports, event.from_user.id, uid(event), result.data["booking_id"], text)
+            await reply(event, render("booking_next"), keyboards._buttons([("Мои записи", "menu:my_bookings")]))
         else:
             await reply(event, text)
             if changed or result.code in {Codes.SLOT_TAKEN, Codes.SLOT_BUSY}:
@@ -352,19 +360,22 @@ def create_router(ports=None):
     async def comment_back(callback, state):
         await acknowledge(callback)
         data = await state.get_data()
+        await retire_prompt(callback, state)
         await state.set_data({key: data[key] for key in ("type", "specialist", "time") if key in data})
         await state.set_state(student.filters)
         await slots(callback, state)
 
     @router.message(student.comment, ~F.text.in_(LIST_MENU_TEXTS))
     async def comment_requires_text(message, state):
-        await reply(message, render("comment"), keyboards.comment_keyboard((await state.get_data()).get("booking_token")))
+        data = await state.get_data()
+        await prompt(message, state, render("selected_slot", data.get("selected", {})), keyboards.comment_keyboard(data.get("booking_token")))
 
     @router.message(student.filters, ~F.text.in_(LIST_MENU_TEXTS))
     async def repeat_filters(message, state):
         await show_filters(message, state)
 
-    async def show_bookings(event, state, adapter, *, resend=False, edit=False, history=False):
+    async def show_bookings(event, state, adapter, *, resend=False, edit=False, history=False, page=1):
+        await retire_prompt(event, state)
         await state.clear()
         try:
             rows = ports.list_bookings(uid(event))
@@ -377,9 +388,10 @@ def create_router(ports=None):
                     if BookingService.resend_if_not_notified(row["id"], uid(event)):
                         await notify(adapter, ports, event.from_user.id, uid(event), row["id"], booking_text(row))
         rows = [row for row in rows if (row.get("status") not in {"booked", "confirmed"} or past_slot(row)) == history]
+        rows, page, pages = paginate(sorted(rows, key=time_key, reverse=history), page)
         display = [dict(row, date=local_date(row.get("start_at"))) for row in rows]
-        text = render("history" if history else "bookings") + "\n\n" + ("\n\n".join(render("row", r) for r in rows) or render("history_empty" if history else "bookings_empty"))
-        keyboard = keyboards.my_bookings_keyboard(display, history=history)
+        text = render("history" if history else "bookings") + "\n" + render("page", {"page": page, "pages": pages}) + "\n\n" + ("\n\n".join(render("row", r) for r in rows) or render("history_empty" if history else "bookings_empty"))
+        keyboard = keyboards.my_bookings_keyboard(display, history=history, page=page, pages=pages)
         if edit:
             await refresh(event, adapter, text, keyboard)
         else:
@@ -396,14 +408,27 @@ def create_router(ports=None):
         await acknowledge(callback)
         await show_bookings(callback, state, adapter, history=True, edit=True)
 
+    @router.callback_query(F.data.regexp(r"^booking:list:(upcoming|history):[0-9]+$"))
+    async def bookings_page(callback, state, adapter):
+        await acknowledge(callback)
+        if await state.get_state():
+            await stale_notice(callback)
+            return
+        _, _, view, page = callback.data.split(":")
+        await show_bookings(callback, state, adapter, history=view == "history", page=int(page), edit=True)
+
     @router.callback_query(F.data.regexp(r"^booking:new:[0-9]+$"))
     async def new_time(callback, state):
         await acknowledge(callback)
+        if await state.get_state():
+            await stale_notice(callback)
+            return
         rows = ports.list_bookings(uid(callback))
         row = next((r for r in rows if r["id"] == int(callback.data.split(":")[-1])), None)
         if row is None:
             await reply(callback, render(Codes.NOT_FOUND))
             return
+        await retire_prompt(callback, state)
         await state.set_state(student.filters)
         await state.set_data({"type": row.get("specialist_type", "all")})
         await show_filters(callback, state)
@@ -414,14 +439,18 @@ def create_router(ports=None):
         pending = (await state.get_data()).get("pending_cancel")
         if pending != {"id": int(value), "token": token}:
             await acknowledge(callback)
-            await reply(callback, render(Codes.INVALID))
+            await stale_notice(callback)
             return
+        await retire_prompt(callback, state)
         await state.clear()
         await booking_action(callback.model_copy(update={"data": f"booking:cancel:{value}"}), state, adapter, confirmed=True)
 
     @router.callback_query(F.data.regexp(r"^booking:(cancel|retry):[0-9]+$"))
     async def booking_action(callback, state, adapter, confirmed=False):
         await acknowledge(callback)
+        if await state.get_state():
+            await stale_notice(callback)
+            return
         _, action, value = callback.data.split(":")
         # Читаем актуальные данные через сервисный порт, не доверяем callback или кэшу.
         try:
@@ -437,9 +466,10 @@ def create_router(ports=None):
         active = row.get("status") in {"booked", "confirmed"}
         if action == "cancel" and active and not confirmed:
             token = secrets.token_hex(4)
+            await retire_prompt(callback, state)
             await state.clear()
             await state.set_data({"pending_cancel": {"id": row["id"], "token": token}})
-            await screen(callback, render("cancel_prompt") + "\n\n" + render("row", row),
+            await prompt(callback, state, render("cancel_prompt") + "\n\n" + render("row", row),
                          keyboards._buttons([("Да, отменить", f"booking:cancel_yes:{row['id']}:{token}"),
                                              ("Сохранить запись", "menu:my_bookings")]))
             return
@@ -456,6 +486,7 @@ def create_router(ports=None):
             result = Result(Codes.CLOSED)
         else:
             result = BookingService.book(uid(callback), row["slot_id"])
+        await retire_prompt(callback, state)
         await state.clear()
         if result.code == Codes.BOOKED:
             await notify(adapter, ports, callback.from_user.id, uid(callback), result.data["booking_id"],
@@ -464,19 +495,21 @@ def create_router(ports=None):
             await reply(callback, render(result.code, result.data))
         await show_bookings(callback, state, adapter, edit=True)
 
-    async def show_queue(event, state, adapter, *, edit=False):
+    async def show_queue(event, state, adapter, *, edit=False, page=1):
+        await retire_prompt(event, state)
         await state.clear()
         try:
             rows = ports.list_queue(uid(event))
         except NotImplementedError:
             await reply(event, render("unavailable"))
             return
+        rows, page, pages = paginate(sorted(rows, key=time_key), page)
         display = []
         for row in rows:
             position = WaitlistService.my_position(row["slot_id"], uid(event))
             display.append(dict(row, position=position))
-        text = render("queue") + "\n\n" + ("\n\n".join(render("queue_row", r) for r in display) or render("queue_empty"))
-        keyboard = keyboards.queue_entries_keyboard(display)
+        text = render("queue") + "\n" + render("page", {"page": page, "pages": pages}) + "\n\n" + ("\n\n".join(render("queue_row", r) for r in display) or render("queue_empty"))
+        keyboard = keyboards.queue_entries_keyboard(display, page, pages)
         if edit:
             await refresh(event, adapter, text, keyboard)
         else:
@@ -488,17 +521,34 @@ def create_router(ports=None):
         await acknowledge(event)
         await show_queue(event, state, adapter)
 
+    @router.callback_query(F.data.regexp(r"^queue:list:[0-9]+$"))
+    async def queue_page(callback, state, adapter):
+        await acknowledge(callback)
+        if await state.get_state():
+            await stale_notice(callback)
+            return
+        await show_queue(callback, state, adapter, edit=True, page=int(callback.data.split(":")[-1]))
+
+    @router.callback_query(student.filters, F.data.regexp(r"^queue:choices:[0-9]+$"))
+    async def queue_choices(callback, state):
+        await acknowledge(callback)
+        await slots(callback, state, queue_page=int(callback.data.split(":")[-1]))
+
     @router.callback_query(F.data.regexp(r"^queue:(join|leave):[0-9]+$"))
     async def queue_action(callback, state, adapter):
         await acknowledge(callback)
         _, action, value = callback.data.split(":")
         slot_id = int(value)
+        if action == "leave" and await state.get_state():
+            await stale_notice(callback)
+            return
         if action == "join" and (await state.get_state() != student.filters.state or
                                  slot_id not in (await state.get_data()).get("queue_slots", [])):
-            await reply(callback, render(Codes.INVALID))
+            await stale_notice(callback)
             return
         result = (WaitlistService.join(slot_id, uid(callback)) if action == "join"
                   else WaitlistService.leave(slot_id, uid(callback)))
+        await retire_prompt(callback, state)
         await state.clear()
         await reply(callback, render(result.code, result.data))
         await show_queue(callback, state, adapter, edit=True)

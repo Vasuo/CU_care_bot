@@ -77,7 +77,7 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
         await self.feed(3, callback="staff:create")
         await self.feed(3, "плохая дата")
         self.assertEqual(await self.state(3).get_state(), "specialist:slot_form")
-        self.assertTrue(any(render("interval") in (text or "") and render(Codes.INVALID) in (text or "") for text in self.texts()))
+        self.assertTrue(any(render("datetime_error") in (text or "") for text in self.texts()))
         with patch("handlers.specialist.SlotService.create", return_value=Result(Codes.OK)) as create:
             await asyncio.gather(self.feed(3, "2030-12-02 10:00\n2030-12-02 11:00"), self.feed(3, "2030-12-02 10:00\n2030-12-02 11:00"))
             create.assert_called_once()
@@ -111,7 +111,11 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
             return Result(Codes.OK)
         with patch("handlers.specialist.SlotService.delete", side_effect=delete) as call:
             await self.feed(3, callback="staff:delete:10")
-            await self.feed(3, callback="staff:delete:10")
+            call.assert_not_called()
+            pending = (await self.state(3).get_data())["pending_delete"]
+            callback = f"staff:delete_yes:10:{pending['token']}"
+            await self.feed(3, callback=callback)
+            await self.feed(3, callback=callback)
             call.assert_called_once_with(10)
         self.assertTrue(any("Список пуст" in (t or "") for t in self.texts()))
 
@@ -120,7 +124,7 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
         await self.feed(2, callback="admin:create_slots")
         await self.feed(2, "неверный шаблон")
         self.assertEqual(await self.state(2).get_state(), "admin:bulk_create")
-        self.assertTrue(any(render("bulk") in (text or "") and render(Codes.INVALID) in (text or "") for text in self.texts()))
+        self.assertTrue(any(render("bulk_format_error") in (text or "") for text in self.texts()))
         text = "99\n2030-12-01\n2030-12-03\n10:00\n12:00\n60\n1,2,3,4,5,6,7"
         with patch("handlers.admin.SlotService.bulk_create", return_value=[Result(Codes.OK), Result(Codes.INVALID)]) as bulk:
             await asyncio.gather(self.feed(2, text), self.feed(2, text))

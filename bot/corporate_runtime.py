@@ -36,6 +36,7 @@ def normalize_for_dispatcher(event, sequence):
 
 
 class CorporateSession(BaseSession):
+    supports_message_markup_edit = False  # ЗАГЛУШКА Льва: нет API снятия кнопок и реальных ID отправленных сообщений.
     def __init__(self, adapter):
         super().__init__()
         self.adapter = adapter

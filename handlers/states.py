@@ -15,3 +15,4 @@ class admin(StatesGroup):
 
 class specialist(StatesGroup):
     slot_form = State()
+    delete_confirm = State()

@@ -167,6 +167,9 @@ class RealPorts(unittest.IsolatedAsyncioTestCase):
         await self.feed(3, callback=f"staff:delete:{foreign}")
         self.assertIsNotNone(self.slots.get(foreign))
         await self.feed(3, callback=f"staff:delete:{slot}")
+        pending = (await self.state(3).get_data())["pending_delete"]
+        self.assertIsNotNone(self.slots.get(slot))
+        await self.feed(3, callback=f"staff:delete_yes:{slot}:{pending['token']}")
         self.assertEqual(self.staff.list_slots(self.sid), [])
 
     async def test_missing_specialist_profile_and_all_slot_statuses(self):

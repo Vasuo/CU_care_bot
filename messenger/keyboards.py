@@ -183,7 +183,7 @@ class Keyboards:
 
     # ---------------- мои записи ----------------
 
-    def my_bookings_keyboard(self, bookings: list[dict[str, Any]], *, history: bool = False) -> Any:
+    def my_bookings_keyboard(self, bookings: list[dict[str, Any]], *, history: bool = False, page=1, pages=1) -> Any:
         """Список записей с кнопками «Отменить» / «Записаться ещё раз»."""
         import aiogram.types as at
 
@@ -200,6 +200,7 @@ class Keyboards:
             else:
                 rows.append([at.InlineKeyboardButton(text=f"Выбрать новое время: {specialist}", callback_data=f"booking:new:{booking_id}")])
 
+        rows += self.page_buttons(f"booking:list:{'history' if history else 'upcoming'}", page, pages)
         rows.extend([[at.InlineKeyboardButton(text="Записаться", callback_data=Callback.MENU_BOOK)],
                      [at.InlineKeyboardButton(text="Предстоящие записи", callback_data=Callback.MENU_MY_BOOKINGS),
                       at.InlineKeyboardButton(text="История", callback_data="booking:history")],
@@ -221,17 +222,30 @@ class Keyboards:
         return self._buttons([("Без комментария", f"comment:skip:{token}" if token else "comment:skip"),
                               ("Выбрать другое время", "comment:back")])
 
-    def queue_join_keyboard(self, rows):
+    def queue_join_keyboard(self, rows, page=1, pages=1):
         from messenger.student_view import local_date
-        return self._buttons([("В очередь: " + str(r.get("specialist", "Специалист")) + " · " + local_date(r.get("start_at")), f"queue:join:{r['id']}") for r in rows])
+        keyboard = self._buttons([("В очередь: " + str(r.get("specialist", "Специалист")) + " · " + local_date(r.get("start_at")), f"queue:join:{r['id']}") for r in rows])
+        keyboard.inline_keyboard[-1:-1] = self.page_buttons("queue:choices", page, pages)
+        return keyboard
 
     def no_slots_keyboard(self):
         return self._buttons([("Изменить фильтры", "filter:back"),
                               ("Сбросить фильтры", "filter:reset")])
 
-    def queue_entries_keyboard(self, rows):
+    def queue_entries_keyboard(self, rows, page=1, pages=1):
         from messenger.student_view import local_date
-        return self._buttons([("Выйти: " + str(r.get("specialist", "Специалист")) + " · " + local_date(r.get("start_at")), f"queue:leave:{r['slot_id']}") for r in rows])
+        keyboard = self._buttons([("Выйти: " + str(r.get("specialist", "Специалист")) + " · " + local_date(r.get("start_at")), f"queue:leave:{r['slot_id']}") for r in rows])
+        keyboard.inline_keyboard[-1:-1] = self.page_buttons("queue:list", page, pages)
+        return keyboard
+
+    def page_buttons(self, prefix, page, pages):
+        from aiogram.types import InlineKeyboardButton
+        buttons = []
+        if page > 1:
+            buttons.append(InlineKeyboardButton(text="← Назад", callback_data=f"{prefix}:{page - 1}"))
+        if page < pages:
+            buttons.append(InlineKeyboardButton(text="Далее →", callback_data=f"{prefix}:{page + 1}"))
+        return [buttons] if buttons else []
 
     def _buttons(self, buttons):
         import aiogram.types as at
@@ -250,7 +264,7 @@ class Keyboards:
             ("Отмены", "admin:report:cancellations"),
         ])
 
-    def staff_slots(self, slots):
+    def staff_slots(self, slots, page=1, pages=1):
         from messenger.student_view import local_date
         buttons = [("Создать слот", "staff:create")]
         for slot in slots:
@@ -258,7 +272,9 @@ class Keyboards:
                 label = local_date(slot.get("start_at"))
                 buttons.extend([(f"Изменить: {label}", f"staff:edit:{slot['id']}"),
                                 (f"Удалить: {label}", f"staff:delete:{slot['id']}")])
-        return self._buttons(buttons)
+        keyboard = self._buttons(buttons)
+        keyboard.inline_keyboard[-1:-1] = self.page_buttons("staff:page", page, pages)
+        return keyboard
 
     # ---------------- админ ----------------
 
