@@ -18,10 +18,21 @@ logger = get_logger("cunitar.main")
 
 def create_adapter():
     if settings.MESSENGER == "corporate":
-        return CorporateAdapter(corp_url=os.environ.get("CORP_URL", ""),
-                                corp_token=os.environ.get("CORP_TOKEN", ""),
+        adapter_type = CorporateAdapter
+        protocol = os.environ.get("CORP_PROTOCOL", "gateway")
+        extra = {}
+        if protocol == "bitrix_bot":
+            from messenger.bitrix_adapter import BitrixAdapter
+            adapter_type = BitrixAdapter
+            extra = {"bot_id": int(os.environ.get("CORP_BOT_ID", "0")),
+                     "bot_token": os.environ.get("CORP_BOT_TOKEN", ""),
+                     "command": os.environ.get("CORP_COMMAND", "cu_action")}
+        elif protocol != "gateway":
+            raise ValueError("CORP_PROTOCOL must be gateway or bitrix_bot")
+        return adapter_type(corp_url=settings.CORP_URL or os.environ.get("CORP_URL", ""),
+                                corp_token=settings.CORP_TOKEN or os.environ.get("CORP_TOKEN", ""),
                                 update_mode=os.environ.get("CORP_UPDATE_MODE", "poll"),
-                                webhook_token=os.environ.get("CORP_WEBHOOK_TOKEN", ""))
+                                webhook_token=os.environ.get("CORP_WEBHOOK_TOKEN", ""), **extra)
     if settings.MESSENGER != "telegram":
         raise ValueError(f"Неизвестный MESSENGER: {settings.MESSENGER}")
     if not settings.BOT_TOKEN or settings.BOT_TOKEN == "0000000000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA":
@@ -147,6 +158,9 @@ async def main() -> int:
         else:
             await dp.start_polling(adapter.bot, close_bot_session=False)
         return 0
+    except ValueError as exc:
+        logger.error("Ошибка конфигурации: %s", exc)
+        return 1
     except Exception:
         logger.exception("Ошибка запуска бота")
         return 1

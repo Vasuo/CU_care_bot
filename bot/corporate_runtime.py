@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import SendMessage, EditMessageText, AnswerCallbackQuery, GetMe
+from aiogram.methods import SendMessage, EditMessageText, EditMessageReplyMarkup, AnswerCallbackQuery, GetMe
 from aiogram.types import Message, Chat, User, Update, CallbackQuery
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,7 @@ class CorporateSession(BaseSession):
     def __init__(self, adapter):
         super().__init__()
         self.adapter = adapter
+        self.supports_message_markup_edit = callable(getattr(adapter, "clear_buttons", None))
         self.sequence = itertools.count(1)
 
     async def close(self):
@@ -55,11 +56,21 @@ class CorporateSession(BaseSession):
             return User(id=bot.id, is_bot=True, first_name="Corporate", username="corporate_bot", active_usernames=[])
         if isinstance(method, AnswerCallbackQuery):
             return True  # локальное подтверждение Dispatcher, Telegram не вызывается
+        if isinstance(method, EditMessageReplyMarkup) and self.supports_message_markup_edit:
+            if method.reply_markup is not None:
+                raise NotImplementedError("Only removing markup is supported")
+            await self.adapter.clear_buttons(method.chat_id, method.message_id)
+            return True
         if isinstance(method, (SendMessage, EditMessageText)):
             keyboard = method.reply_markup
             if keyboard is not None:
                 keyboard = keyboard.model_dump(mode="json", exclude_unset=True)
             if isinstance(method, SendMessage):
+                if callable(getattr(self.adapter, "send_post", None)):
+                    post_id = await self.adapter.send_post(method.chat_id, method.text, keyboard)
+                    if not post_id:
+                        raise OSError("Corporate message delivery failed")
+                    return message(method.chat_id, post_id, method.text)
                 success = await self.adapter.send_message(method.chat_id, method.text, keyboard)
             else:
                 success = await self.adapter.edit_message(method.chat_id, method.message_id, method.text, keyboard)

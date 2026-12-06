@@ -1,5 +1,8 @@
 # CU care bot — Telegram-бот записи к специалистам
 
+Корпоративный режим Битрикс24: [подключение](docs/corporate.md) и
+[API-контракт](docs/corporate_api.md).
+
 Прототип: запись студентов к наставникам и психологам через Telegram-бота.
 Python 3.11+, aiogram 3.x, SQLite (WAL), unittest.
 
