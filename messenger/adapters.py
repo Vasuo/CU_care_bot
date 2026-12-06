@@ -1,7 +1,8 @@
 """Асинхронный контракт интеграции; сервисы и БД адаптеру неизвестны.
 
 MessengerAdapter — временный контракт до согласования с Львом.
-CorporateAdapter — заглушка Льва (интеграция 1С / Битрикс). TelegramAdapter — часть Вовы.
+CorporateAdapter — HTTP-шлюз Льва/Вовы; подключение нативной платформы отдельно.
+TelegramAdapter — часть Вовы.
 """
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ from typing import Any
 from aiogram import Bot
 from aiogram.types import Update, CallbackQuery
 from messenger.keyboards import keyboards
-import aiohttp
 
 logger = logging.getLogger("cunitar.action_log")
 
@@ -117,94 +117,8 @@ class TelegramAdapter(MessengerAdapter):
         await self.bot.session.close()
 
 
-class CorporateAdapter(MessengerAdapter):
-    """Реализация корпоративного адаптера (1С / Битрикс) Льва."""
+from messenger.corporate_http import CorporateAdapter as CorporateHTTPAdapter
 
-    def __init__(self, corp_url: str = "", corp_token: str = "", http_timeout: float = 10.0):
-        self.corp_url = corp_url.rstrip("/") if corp_url else ""
-        self.corp_token = corp_token
-        self.http_timeout = http_timeout
-        self._session: aiohttp.ClientSession | None = None
 
-    async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
-            headers = {
-                "Authorization": f"Bearer {self.corp_token}",
-                "Content-Type": "application/json"
-            }
-            self._session = aiohttp.ClientSession(
-                headers=headers, 
-                timeout=aiohttp.ClientTimeout(total=self.http_timeout)
-            )
-        return self._session
-
-    async def send_message(self, user_id: int, text: str, keyboard: Any = None) -> bool:
-        if not self.corp_url or not self.corp_token:
-            logger.warning("[CorporateAdapter Stub] send_message: URL or Token not configured.")
-            return False
-
-        url = f"{self.corp_url}/api/messages/send"
-        payload = {"user_id": user_id, "text": text, "keyboard": keyboard}
-
-        for attempt in range(2):  # Ретрай 1 раз при сетевой ошибке
-            try:
-                session = await self._get_session()
-                async with session.post(url, json=payload) as response:
-                    if response.status == 200:
-                        return True
-                    logger.warning("Corporate send_message failed: status=%s, user=%s", response.status, user_id)
-            except Exception:
-                if attempt == 1:
-                    logger.exception("Corporate send_message network error after retry: user=%s", user_id)
-                continue
-        return False
-
-    async def edit_message(self, user_id: int, message_id: int, text: str, keyboard: Any = None) -> bool:
-        if not self.corp_url or not self.corp_token:
-            return False
-
-        url = f"{self.corp_url}/api/messages/edit"
-        payload = {"user_id": user_id, "message_id": message_id, "text": text, "keyboard": keyboard}
-        try:
-            session = await self._get_session()
-            async with session.post(url, json=payload) as response:
-                if response.status == 200:
-                    return True
-                logger.warning("Corporate edit_message failed: status=%s, message=%s", response.status, message_id)
-        except Exception:
-            logger.exception("Corporate edit_message network error: message=%s", message_id)
-        return False
-
-    async def ask_confirm(self, user_id: int, text: str) -> bool:
-        # Базовая отправка запроса подтверждения (кнопки Да/Нет)
-        confirm_keyboard = {"buttons": [{"text": "Да", "callback": "confirm:yes"}, {"text": "Нет", "callback": "confirm:no"}]}
-        if not await self.send_message(user_id, text, keyboard=confirm_keyboard):
-            return False
-        # Ожидание ответа реализуется через get_update или таймаут
-        return False
-
-    async def get_update(self) -> NormalizedUpdate | None:
-        if not self.corp_url or not self.corp_token:
-            return None
-
-        url = f"{self.corp_url}/api/updates"
-        try:
-            session = await self._get_session()
-            async with session.get(url) as response:
-                if response.status == 200:
-                    data = await response.json()
-                    if data and isinstance(data, dict):
-                        return NormalizedUpdate(
-                            user_id=data.get("user_id"),
-                            text=data.get("text"),
-                            callback_data=data.get("callback_data"),
-                            message_id=data.get("message_id"),
-                            chat_id=data.get("chat_id")
-                        )
-        except Exception:
-            logger.exception("Corporate get_update failed")
-        return None
-
-    async def close(self) -> None:
-        if self._session and not self._session.closed:
-            await self._session.close()
+class CorporateAdapter(CorporateHTTPAdapter, MessengerAdapter):
+    """Корпоративный шлюз; реализация выделена в corporate_http.py."""

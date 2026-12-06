@@ -1,11 +1,12 @@
 """Мост Вовы: NormalizedUpdate -> существующий Dispatcher без Telegram HTTP.
 
-Не меняет HTTP API адаптера Льва. Доставка файлов и ожидание корпоративного
-подтверждения зависят от отсутствующих возможностей его контракта.
+HTTP-шлюз Льва/Вовы поддерживает polling/webhook и ожидание подтверждений.
+Доставка файлов остаётся неподдерживаемой возможностью контракта.
 """
 import asyncio
 import itertools
 import logging
+import os
 from datetime import datetime, timezone
 
 from aiogram import Bot
@@ -74,7 +75,23 @@ async def run_corporate(dp, adapter, *, stop=None, poll_interval=1):
     # Служебный id для FSM/Dispatcher. Ни этот токен, ни Bot не обращаются в Telegram.
     bot = Bot("999999:corporate-local-transport", session=CorporateSession(adapter))
     stop = stop or asyncio.Event()
+    runner = None
+    tasks = set()
+
+    async def dispatch(event, sequence):
+        try:
+            await dp.feed_update(bot, normalize_for_dispatcher(event, sequence))
+        except Exception:
+            logger.exception("Corporate dispatch failed")
+
     try:
+        webhook_app = getattr(adapter, "webhook_app", None)
+        if webhook_app and getattr(adapter, "update_mode", None) == "webhook":
+            from aiohttp import web
+            runner = web.AppRunner(webhook_app())
+            await runner.setup()
+            await web.TCPSite(runner, os.environ.get("CORP_LISTEN_HOST", "127.0.0.1"),
+                              int(os.environ.get("CORP_LISTEN_PORT", "8081"))).start()
         await dp.emit_startup(bot=bot)
         logger.info("corporate adapter started")
         for sequence in itertools.count(1):
@@ -83,7 +100,13 @@ async def run_corporate(dp, adapter, *, stop=None, poll_interval=1):
             try:
                 event = await adapter.get_update()
                 if event is not None:
-                    await dp.feed_update(bot, normalize_for_dispatcher(event, sequence))
+                    # Один receiver продолжает читать ответы, пока handler ждёт ask_confirm.
+                    # Блокировки FSM/пользователя остаются в ActionMiddleware.
+                    if len(tasks) >= 64:
+                        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                    task = asyncio.create_task(dispatch(event, sequence))
+                    tasks.add(task)
+                    task.add_done_callback(tasks.discard)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -93,5 +116,14 @@ async def run_corporate(dp, adapter, *, stop=None, poll_interval=1):
             except TimeoutError:
                 pass
     finally:
+        if runner:
+            await runner.cleanup()
+        if tasks:
+            # При управляемом stop завершаем уже принятые короткие действия;
+            # долгие ожидания отменяем, чтобы shutdown не зависал.
+            _, pending = await asyncio.wait(tasks, timeout=1)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
         await dp.emit_shutdown(bot=bot)
         await bot.session.close()

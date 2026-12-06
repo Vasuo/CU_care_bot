@@ -19,7 +19,9 @@ logger = get_logger("cunitar.main")
 def create_adapter():
     if settings.MESSENGER == "corporate":
         return CorporateAdapter(corp_url=os.environ.get("CORP_URL", ""),
-                                corp_token=os.environ.get("CORP_TOKEN", ""))
+                                corp_token=os.environ.get("CORP_TOKEN", ""),
+                                update_mode=os.environ.get("CORP_UPDATE_MODE", "poll"),
+                                webhook_token=os.environ.get("CORP_WEBHOOK_TOKEN", ""))
     if settings.MESSENGER != "telegram":
         raise ValueError(f"Неизвестный MESSENGER: {settings.MESSENGER}")
     if not settings.BOT_TOKEN or settings.BOT_TOKEN == "0000000000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA":
