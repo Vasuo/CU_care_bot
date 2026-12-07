@@ -17,7 +17,9 @@ class FakeRepoSlots(RepoSlots):
     def get(self, slot_id):
         return self._db.fetchone("SELECT * FROM slots WHERE id = ?", (slot_id,))
 
-    def try_book(self, slot_id):
+    def try_book(self, slot_id, *, not_before=None):
+        # not_before принимается для совместимости с RepoSlots: атомарный путь
+        # бронирования идёт через RepoBookings.book_atomic и сюда не попадает.
         cur = self._db._conn.execute(
             "UPDATE slots SET status='booked' WHERE id=? AND status='free'", (slot_id,)
         )
@@ -38,6 +40,42 @@ class FakeRepoBookings(RepoBookings):
     def __init__(self, db: Database):
         super().__init__(db)
         self._db = db
+
+    def book_atomic(self, slot_id, student_id, comment=None, *, not_before=None):
+        # Реальный RepoBookings.book_atomic открыл бы отдельное соединение к
+        # db_path == ':memory:' и увидел пустую БД, поэтому работаем на соединении
+        # этого фейка — как остальные переопределённые методы.
+        conn = self._db._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            duplicate = conn.execute(
+                "SELECT 1 FROM bookings WHERE student_id=? AND slot_id=? "
+                "AND status IN ('booked','confirmed') LIMIT 1",
+                (student_id, slot_id),
+            ).fetchone()
+            if duplicate:
+                conn.commit()
+                return "DUPLICATE", None
+            cur = conn.execute(
+                "UPDATE slots SET status='booked' WHERE id=? AND status='free' "
+                "AND (? IS NULL OR julianday(start_at)>julianday(?))",
+                (slot_id, not_before, not_before),
+            )
+            if cur.rowcount != 1:
+                exists = conn.execute("SELECT 1 FROM slots WHERE id=?", (slot_id,)).fetchone()
+                conn.commit()
+                return ("SLOT_TAKEN" if exists else "NOT_FOUND"), None
+            cur = conn.execute(
+                "INSERT INTO bookings(slot_id, student_id, comment, status, notified) "
+                "VALUES(?,?,?, 'booked', 0)",
+                (slot_id, student_id, comment),
+            )
+            booking_id = cur.lastrowid
+            conn.commit()
+            return "BOOKED", booking_id
+        except Exception:
+            conn.rollback()
+            raise
 
     def insert(self, **kw):
         cur = self._db._conn.execute(

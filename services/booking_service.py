@@ -41,21 +41,21 @@ class _Service:
 
     # --- book ---
     def book(self, student_id: int, slot_id: int, comment: Optional[str] = None) -> Result:
-        if self.repo_bookings.get_active_by_student(student_id, slot_id):
-            return Result(Codes.DUPLICATE, {"slot_id": slot_id})
-        if not self.repo_slots.try_book(slot_id):
-            return Result(Codes.SLOT_TAKEN, {"slot_id": slot_id})
         try:
-            booking_id = self.repo_bookings.insert(
+            # Занятие слота и вставка брони — одна транзакция. Компенсация через
+            # repo_slots.release больше не нужна: при сбое откат делает репозиторий.
+            status, booking_id = self.repo_bookings.book_atomic(
                 slot_id=slot_id, student_id=student_id, comment=comment,
             )
         except Exception:
-            # компенсация: слот освобождаем, раз бронь не вставилась
-            try:
-                self.repo_slots.release(slot_id)
-            except Exception:
-                pass
             return Result(Codes.BOOKING_FAILED, {"slot_id": slot_id})
+
+        if status == "DUPLICATE":
+            return Result(Codes.DUPLICATE, {"slot_id": slot_id})
+        if status == "NOT_FOUND":
+            return Result(Codes.NOT_FOUND, {"slot_id": slot_id})
+        if status == "SLOT_TAKEN":
+            return Result(Codes.SLOT_TAKEN, {"slot_id": slot_id})
         return Result(Codes.BOOKED, {"slot_id": slot_id, "booking_id": booking_id})
 
     # --- cancel ---
@@ -76,7 +76,8 @@ class _Service:
         ok = self.repo_bookings.update_status(booking_id, "cancelled")
         if not ok:
             return Result(Codes.NOT_FOUND, {"booking_id": booking_id})
-        # Отменённая бронь возвращает слот в пул свободных, иначе offer_next по нему не сработает.
+        # Отменённая бронь возвращает слот в пул свободных, иначе offer_next
+        # по нему не сработает.
         self.repo_slots.release(row["slot_id"])
         return Result(Codes.OK, {"booking_id": booking_id})
 
