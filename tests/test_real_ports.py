@@ -219,10 +219,15 @@ class RealPorts(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ports.skip_test(self.student, None).code, Codes.TEST_SKIPPED)
 
     async def test_demo_seed_is_idempotent_on_real_sqlite(self):
-        from scripts.seed_demo import seed_demo
-        self.assertEqual(seed_demo(self.path)["slots"], 70)
-        self.assertEqual(seed_demo(self.path), {"specialists": 0, "slots": 0, "student": 0})
-        self.assertEqual(len(self.slots.list_free(limit=100)), 70)
+        from scripts.seed_demo import seed_demo, PEOPLE, SLOT_HOURS_UTC, DAYS
+        # Ожидание выводим из констант сида: иначе тест расходится с демо-данными
+        # при любом изменении состава специалистов.
+        specialists = sum(1 for _, _, role, _ in PEOPLE if role == "specialist")
+        expected_slots = specialists * len(SLOT_HOURS_UTC) * DAYS
+        self.assertEqual(seed_demo(self.path)["slots"], expected_slots)
+        self.assertEqual(seed_demo(self.path),
+                         {"users": 0, "specialists": 0, "slots": 0})
+        self.assertEqual(len(self.slots.list_free(limit=200)), expected_slots)
 
     async def test_no_slots_does_not_offer_an_empty_queue(self):
         self.slot(status="closed")
