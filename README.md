@@ -1,5 +1,8 @@
 # CU care bot — Telegram-бот записи к специалистам
 
+Корпоративный режим Битрикс24: [подключение](docs/corporate.md) и
+[API-контракт](docs/corporate_api.md).
+
 Прототип: запись студентов к наставникам и психологам через Telegram-бота.
 Python 3.11+, aiogram 3.x, SQLite (WAL), unittest.
 
@@ -103,6 +106,9 @@ join/leave и явный оффер на временной SQLite без под
 обычный `:memory:` дал бы им разные БД. Реальный опрос ожидает сервис Кирилла.
 
 Корпоративный запуск выбирает `run_corporate` и пишет `corporate adapter started`.
+Подключение polling/webhook, ожидание подтверждений и контракт HTTP-шлюза:
+[docs/CORPORATE_ADAPTER.md](docs/CORPORATE_ADAPTER.md). Нативные API платформы и
+живой корпоративный smoke этим контрактом не подтверждаются.
 Проверка в том же файле запускает main с настоящим CorporateAdapter и локальным
 HTTP-сервером; живой корпоративный стенд этим не проверяется.
 

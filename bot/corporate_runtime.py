@@ -1,16 +1,17 @@
 """Мост Вовы: NormalizedUpdate -> существующий Dispatcher без Telegram HTTP.
 
-Не меняет HTTP API адаптера Льва. Доставка файлов и ожидание корпоративного
-подтверждения зависят от отсутствующих возможностей его контракта.
+HTTP-шлюз Льва/Вовы поддерживает polling/webhook и ожидание подтверждений.
+Доставка файлов остаётся неподдерживаемой возможностью контракта.
 """
 import asyncio
 import itertools
 import logging
+import os
 from datetime import datetime, timezone
 
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import SendMessage, EditMessageText, AnswerCallbackQuery, GetMe
+from aiogram.methods import SendMessage, EditMessageText, EditMessageReplyMarkup, AnswerCallbackQuery, GetMe
 from aiogram.types import Message, Chat, User, Update, CallbackQuery
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class CorporateSession(BaseSession):
     def __init__(self, adapter):
         super().__init__()
         self.adapter = adapter
+        self.supports_message_markup_edit = callable(getattr(adapter, "clear_buttons", None))
         self.sequence = itertools.count(1)
 
     async def close(self):
@@ -54,11 +56,21 @@ class CorporateSession(BaseSession):
             return User(id=bot.id, is_bot=True, first_name="Corporate", username="corporate_bot", active_usernames=[])
         if isinstance(method, AnswerCallbackQuery):
             return True  # локальное подтверждение Dispatcher, Telegram не вызывается
+        if isinstance(method, EditMessageReplyMarkup) and self.supports_message_markup_edit:
+            if method.reply_markup is not None:
+                raise NotImplementedError("Only removing markup is supported")
+            await self.adapter.clear_buttons(method.chat_id, method.message_id)
+            return True
         if isinstance(method, (SendMessage, EditMessageText)):
             keyboard = method.reply_markup
             if keyboard is not None:
                 keyboard = keyboard.model_dump(mode="json", exclude_unset=True)
             if isinstance(method, SendMessage):
+                if callable(getattr(self.adapter, "send_post", None)):
+                    post_id = await self.adapter.send_post(method.chat_id, method.text, keyboard)
+                    if not post_id:
+                        raise OSError("Corporate message delivery failed")
+                    return message(method.chat_id, post_id, method.text)
                 success = await self.adapter.send_message(method.chat_id, method.text, keyboard)
             else:
                 success = await self.adapter.edit_message(method.chat_id, method.message_id, method.text, keyboard)
@@ -74,7 +86,23 @@ async def run_corporate(dp, adapter, *, stop=None, poll_interval=1):
     # Служебный id для FSM/Dispatcher. Ни этот токен, ни Bot не обращаются в Telegram.
     bot = Bot("999999:corporate-local-transport", session=CorporateSession(adapter))
     stop = stop or asyncio.Event()
+    runner = None
+    tasks = set()
+
+    async def dispatch(event, sequence):
+        try:
+            await dp.feed_update(bot, normalize_for_dispatcher(event, sequence))
+        except Exception:
+            logger.exception("Corporate dispatch failed")
+
     try:
+        webhook_app = getattr(adapter, "webhook_app", None)
+        if webhook_app and getattr(adapter, "update_mode", None) == "webhook":
+            from aiohttp import web
+            runner = web.AppRunner(webhook_app())
+            await runner.setup()
+            await web.TCPSite(runner, os.environ.get("CORP_LISTEN_HOST", "127.0.0.1"),
+                              int(os.environ.get("CORP_LISTEN_PORT", "8081"))).start()
         await dp.emit_startup(bot=bot)
         logger.info("corporate adapter started")
         for sequence in itertools.count(1):
@@ -83,7 +111,13 @@ async def run_corporate(dp, adapter, *, stop=None, poll_interval=1):
             try:
                 event = await adapter.get_update()
                 if event is not None:
-                    await dp.feed_update(bot, normalize_for_dispatcher(event, sequence))
+                    # Один receiver продолжает читать ответы, пока handler ждёт ask_confirm.
+                    # Блокировки FSM/пользователя остаются в ActionMiddleware.
+                    if len(tasks) >= 64:
+                        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                    task = asyncio.create_task(dispatch(event, sequence))
+                    tasks.add(task)
+                    task.add_done_callback(tasks.discard)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -93,5 +127,14 @@ async def run_corporate(dp, adapter, *, stop=None, poll_interval=1):
             except TimeoutError:
                 pass
     finally:
+        if runner:
+            await runner.cleanup()
+        if tasks:
+            # При управляемом stop завершаем уже принятые короткие действия;
+            # долгие ожидания отменяем, чтобы shutdown не зависал.
+            _, pending = await asyncio.wait(tasks, timeout=1)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
         await dp.emit_shutdown(bot=bot)
         await bot.session.close()
