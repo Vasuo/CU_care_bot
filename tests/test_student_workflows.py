@@ -158,7 +158,7 @@ class StudentWorkflows(unittest.IsolatedAsyncioTestCase):
         methods = [c.args[1] for c in self.bot.session.make_request.call_args_list]
         edits = [m for m in methods if getattr(m, "__api_method__", "") == "editMessageText"]
         self.assertTrue(edits)
-        self.assertIn("cancelled", edits[-1].text)
+        self.assertIn(render("bookings_empty"), edits[-1].text)
         callbacks = [b.callback_data for row in edits[-1].reply_markup.inline_keyboard for b in row]
         self.assertNotIn("booking:cancel:60", callbacks)
         self.assertIsNone(await self.state(1).get_state())
@@ -176,7 +176,7 @@ class StudentWorkflows(unittest.IsolatedAsyncioTestCase):
         await self.feed(text="/start")
         with patch.object(self.adapter, "edit_message", return_value=False):
             await self.feed(callback="booking:cancel:62")
-        self.assertTrue(any("Мои записи:" in (t or "") and "cancelled" in t for t in self.texts()))
+        self.assertTrue(any("Мои записи:" in (t or "") and render("bookings_empty") in t for t in self.texts()))
 
     async def test_no_confirmation_resend_for_cancelled_booking(self):
         self.ports.bookings = [dict(self.rows[0], id=63, slot_id=1, notified=False, status="cancelled")]
@@ -243,7 +243,7 @@ class StudentWorkflows(unittest.IsolatedAsyncioTestCase):
                     check.assert_awaited_with(1, "test_start")
                 self.assertEqual(answer.call_args.args, (1, "test-session", index, 1))
         self.assertEqual(await self.state(1).get_state(), "student:filters")
-        self.assertEqual(await self.state(1).get_data(), {"type": "mentor"})
+        self.assertEqual(await self.state(1).get_data(), {"type": "mentor", "filter_specialists": ["10"]})
         await self.feed(callback="filter:type:psychologist")
         self.assertEqual((await self.state(1).get_data())["type"], "psychologist")
 

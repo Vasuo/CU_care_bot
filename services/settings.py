@@ -51,6 +51,8 @@ class Settings:
     CLOSE_BEFORE_MIN: int
     LOG_LEVEL: str
     MESSENGER: MESSENGER_TYPE
+    CORP_URL: str = ""
+    CORP_TOKEN: str = ""
 
     @property
     def DATABASE_URL(self) -> str:
@@ -66,7 +68,7 @@ def _build() -> Settings:
         raise SystemExit(1)
 
     return Settings(
-        BOT_TOKEN=_require("BOT_TOKEN"),
+        BOT_TOKEN=_require("BOT_TOKEN") if messenger == MESSENGER_TYPE.TELEGRAM else os.environ.get("BOT_TOKEN", "corporate-local"),
         DB_PATH=_require("DB_PATH"),
         TZ=os.environ.get("TZ", "Europe/Moscow").strip(),
         ADMIN_SEED_IDS=_parse_int_list("ADMIN_SEED_IDS"),
@@ -75,6 +77,8 @@ def _build() -> Settings:
         CLOSE_BEFORE_MIN=_parse_int("CLOSE_BEFORE_MIN", 60),
         LOG_LEVEL=os.environ.get("LOG_LEVEL", "INFO").upper(),
         MESSENGER=messenger,
+        CORP_URL=os.environ.get("CORP_URL", "").strip(),
+        CORP_TOKEN=os.environ.get("CORP_TOKEN", "").strip(),
     )
 
 
@@ -91,6 +95,8 @@ CLOSE_BEFORE_MIN = settings.CLOSE_BEFORE_MIN
 LOG_LEVEL = settings.LOG_LEVEL
 MESSENGER = settings.MESSENGER
 DATABASE_URL = settings.DATABASE_URL
+CORP_URL = settings.CORP_URL
+CORP_TOKEN = settings.CORP_TOKEN
 
 def log_level_to_int(level: str) -> int:
     mapping = {"DEBUG": 10, "INFO": 20, "WARNING": 30, "ERROR": 40}

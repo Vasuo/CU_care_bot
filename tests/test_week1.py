@@ -46,7 +46,13 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
     def state(self, user_id):
         return FSMContext(self.dp.storage, StorageKey(bot_id=self.bot.id, chat_id=user_id, user_id=user_id))
 
-    async def feed(self, user_id=1, text=None, callback=None, document=False):
+    async def feed(self, user_id=1, text=None, callback=None, document=False, confirm_cancel=True):
+        # Alias for clicking the current UI button. Stale-button tests pass
+        # the complete callback with an explicit previous token instead.
+        if callback == "comment:skip":
+            token = (await self.state(user_id).get_data()).get("booking_token")
+            if token:
+                callback = f"comment:skip:{token}"
         self.counter += 1
         user = User(id=user_id, is_bot=False, first_name="Вова")
         message = Message(message_id=self.counter, date=datetime.now(timezone.utc),
@@ -58,6 +64,12 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
             update = Update(update_id=self.counter, callback_query=CallbackQuery(
                 id=str(self.counter), from_user=user, chat_instance="test", message=message, data=callback))
         await self.dp.feed_update(self.bot, update)
+        # Existing workflow tests exercise the complete cancel interaction.
+        # UX tests disable this shortcut to inspect the confirmation screen.
+        if confirm_cancel and callback and callback.startswith("booking:cancel:"):
+            pending = (await self.state(user_id).get_data()).get("pending_cancel")
+            if pending:
+                await self.feed(user_id, callback=f"booking:cancel_yes:{pending['id']}:{pending['token']}", confirm_cancel=False)
 
     def texts(self):
         return [getattr(call.args[1], "text", None) for call in self.bot.session.make_request.call_args_list]
@@ -78,7 +90,7 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
         await self.feed(text="/start")
         await asyncio.gather(self.feed(text="Записаться"), self.feed(text="Записаться"))
         self.assertEqual(await self.state(1).get_state(), "student:test")
-        self.assertEqual(sum("TestService пока не подключён" in (t or "") for t in self.texts()), 1)
+        self.assertEqual(sum("Опрос временно недоступен" in (t or "") for t in self.texts()), 1)
         await self.feed(callback="action:skip_test")
         self.assertEqual(await self.state(1).get_state(), "student:filters")
         with patch("services.slot_service.SlotService.list_free", return_value=[]):
@@ -99,7 +111,7 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.bot, "download", side_effect=download):
             await self.feed(2, document=True)
         self.assertIsNone(await self.state(2).get_state())
-        self.assertTrue(any("не подключён" in (t or "") for t in self.texts()))
+        self.assertTrue(any("временно недоступно" in (t or "") for t in self.texts()))
         await self.feed(2, callback="admin:create_slots")
         self.assertEqual(await self.state(2).get_state(), "admin:bulk_create")
         await self.feed(2, "параметры")

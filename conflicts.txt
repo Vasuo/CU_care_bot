@@ -1,0 +1,1042 @@
+===== FILE: .dockerignore =====
+<<<<<<< HEAD
+__pycache__/
+*.py[cod]
+.env
+*.db
+data/
+uploads/
+reports/
+backups/
+.venv/
+venv/
+.git/
+tests/
+.pytest_cache/
+*.md
+=======
+.git
+.venv
+venv
+__pycache__
+**/__pycache__
+*.pyc
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+**/*.db
+**/*.db-*
+data
+uploads
+reports
+*.tar.gz
+*.zip
+*.log
+run_log.txt
+AGENT.md
+AGENTS.md
+project_rules
+my_tasks.txt
+calendar-diagnostics.gs
+.codex
+.agents
+.aws
+>>>>>>> pr12
+===== FILE: Dockerfile =====
+FROM python:3.13-slim
+
+<<<<<<< HEAD
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+RUN mkdir -p /app/data /app/uploads /app/reports /app/backups
+
+CMD ["python", "app.py"]
+=======
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+RUN groupadd --gid 10001 bot && useradd --uid 10001 --gid bot --no-create-home bot \
+    && mkdir -p /app/data && chown -R bot:bot /app/data
+USER bot
+CMD ["python", "app.py"]
+>>>>>>> pr12
+===== FILE: bot/main.py =====
+"""Запуск Telegram-бота, часть Вовы за неделю 1."""
+import asyncio
+import sys
+import os
+
+from aiogram import Dispatcher
+from aiogram.fsm.storage.memory import MemoryStorage
+
+from handlers import common, student, specialist, admin
+from messenger.adapters import TelegramAdapter, CorporateAdapter
+from services import settings
+from services.settings import settings as config
+from services.scheduler_service import create_scheduler
+from utils.logging import get_logger
+
+logger = get_logger("cunitar.main")
+
+
+def create_adapter():
+    if settings.MESSENGER == "corporate":
+        adapter_type = CorporateAdapter
+        protocol = os.environ.get("CORP_PROTOCOL", "gateway")
+        extra = {}
+        if protocol == "bitrix_bot":
+            from messenger.bitrix_adapter import BitrixAdapter
+            adapter_type = BitrixAdapter
+            extra = {"bot_id": int(os.environ.get("CORP_BOT_ID", "0")),
+                     "bot_token": os.environ.get("CORP_BOT_TOKEN", ""),
+                     "command": os.environ.get("CORP_COMMAND", "cu_action")}
+        elif protocol != "gateway":
+            raise ValueError("CORP_PROTOCOL must be gateway or bitrix_bot")
+        return adapter_type(corp_url=settings.CORP_URL or os.environ.get("CORP_URL", ""),
+                                corp_token=settings.CORP_TOKEN or os.environ.get("CORP_TOKEN", ""),
+                                update_mode=os.environ.get("CORP_UPDATE_MODE", "poll"),
+                                webhook_token=os.environ.get("CORP_WEBHOOK_TOKEN", ""), **extra)
+    if settings.MESSENGER != "telegram":
+        raise ValueError(f"Неизвестный MESSENGER: {settings.MESSENGER}")
+    if not settings.BOT_TOKEN or settings.BOT_TOKEN == "0000000000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA":
+        raise ValueError("BOT_TOKEN не настроен: укажите токен в конфигурации Васко (services/settings.py)")
+    return TelegramAdapter(settings.BOT_TOKEN)
+
+
+def create_dispatcher(adapter, deps=None, student_ports=None, staff_ports=None):
+<<<<<<< HEAD
+    dp = Dispatcher(storage=MemoryStorage())          # убрать adapter=
+    dp["adapter"] = adapter                            # ← workflow_data
+=======
+    if deps:
+        if student_ports is None:
+            student_ports = deps.get("student_ports")
+        if staff_ports is None:
+            staff_ports = deps.get("staff_ports")
+    dp = Dispatcher(storage=MemoryStorage(), adapter=adapter)
+>>>>>>> pr12
+    middleware = common.ActionMiddleware()
+    dp.message.outer_middleware(middleware)
+    dp.callback_query.outer_middleware(middleware)
+    for module in (common, student, specialist, admin):
+        ports = student_ports if module is student else staff_ports
+        dp.include_router(module.create_router() if module is common else module.create_router(ports))
+    dp.include_router(common.create_fallback_router())
+    scheduler = create_scheduler(settings.BOT_TOKEN, deps=deps)
+    dp.startup.register(scheduler.start)
+    dp.shutdown.register(scheduler.stop)
+    return dp
+
+
+def _init_services(adapter, *, test_service=None):
+    """Поднять БД, репозитории и сервисы. Возвращает deps для scheduler."""
+<<<<<<< HEAD
+    from db.database import Database, init_db, connection as db_connection
+=======
+    from db.database import Database, init_db, connection
+>>>>>>> pr12
+    from db.repo_users import RepoUsers
+    from db.repo_slots import RepoSlots
+    from db.repo_bookings import RepoBookings
+    from db.repo_waitlist import RepoWaitlist
+    from db.repo_logs import RepoLogs
+    from db.seed_admin import seed_admins
+    from services.user_service import UserService
+    from services.booking_service import BookingService
+    from services.slot_service import SlotService
+    from services.waitlist_service import WaitlistService
+    from core.lists import ListService
+    from core.reports import ReportService
+    from db.repo_specialists import SpecialistRepository
+    from handlers.staff_ports import StaffPorts
+    from handlers.student_ports import StudentPorts
+
+<<<<<<< HEAD
+    init_db(settings.DB_PATH)
+=======
+    # 1) инициализация схемы + индексов (идемпотентно)
+    init_db(config.DB_PATH)
+    # 2) сид админов из ADMIN_SEED_IDS (идемпотентно)
+>>>>>>> pr12
+    try:
+        seed_admins(db_path=config.DB_PATH)
+    except Exception:
+        logger.exception("seed_admins failed")
+
+    db = Database(config.DB_PATH)
+    repo_users = RepoUsers(db)
+    repo_slots = RepoSlots(db)
+    repo_bookings = RepoBookings(db)
+    repo_waitlist = RepoWaitlist(db)
+    repo_logs = RepoLogs(db)
+    repo_specialists = SpecialistRepository(db)
+<<<<<<< HEAD
+
+    list_service = ListService(
+        repo_users, repo_specialists, repo_logs,
+        uploads_dir="uploads",
+        conn_factory=lambda: db_connection(settings.DB_PATH),
+    )
+    report_service = ReportService(
+        conn_factory=lambda: db_connection(settings.DB_PATH),
+        reports_dir="reports",
+    )
+    staff_ports = StaffPorts(
+        list_service=list_service,
+        report_service=report_service,
+        user_service=UserService,
+        repo_users=repo_users,
+        repo_specialists=repo_specialists,
+        repo_slots=repo_slots,
+        db_path=settings.DB_PATH,
+    )
+    student_ports = StudentPorts(
+        repo_bookings=repo_bookings,
+        repo_waitlist=repo_waitlist,
+        repo_slots=repo_slots,
+        waitlist_service=WaitlistService,
+        booking_service=BookingService,
+    )
+
+    UserService.init(db)
+    BookingService.init(repo_slots, repo_bookings,
+                        close_before_min=settings.CLOSE_BEFORE_MIN)
+    SlotService.init(repo_slots, repo_bookings, repo_users=repo_users,
+                     tz=settings.TZ, notify=adapter.send_message)
+    WaitlistService.init(repo_slots, repo_waitlist,
+                         offer_timeout_min=settings.OFFER_TIMEOUT_MIN,
+                         repo_bookings=repo_bookings,
+                         notify=adapter.send_message)
+=======
+
+    UserService.init(db)
+    BookingService.init(repo_slots, repo_bookings,
+                        close_before_min=config.CLOSE_BEFORE_MIN)
+    SlotService.init(repo_slots, repo_bookings, repo_users=repo_users, tz=config.TZ)
+    WaitlistService.init(repo_slots, repo_waitlist,
+                         offer_timeout_min=config.OFFER_TIMEOUT_MIN,
+                         repo_bookings=repo_bookings)
+>>>>>>> pr12
+
+    from bot.port_bindings import ConnectedStaffPorts, ConnectedStudentPorts
+    from db.repo_ui import UIRepository
+    from pathlib import Path
+
+    # Артефакты относятся к конкретной БД, а не к случайной рабочей директории.
+    data_dir = Path(config.DB_PATH).resolve().parent
+    conn_factory = lambda db_path=config.DB_PATH: connection(db_path)
+    list_service = ListService(repo_users, repo_specialists, repo_logs, data_dir / "uploads",
+                               conn_factory=conn_factory)
+    report_service = ReportService(conn_factory=conn_factory, reports_dir=data_dir / "reports")
+    admin_ports = StaffPorts(repo_users=repo_users, user_service=UserService)
+    staff_ports = ConnectedStaffPorts(
+        list_service, report_service,
+        specialists=repo_specialists, slots=repo_slots, tz=config.TZ,
+        admins_provider=admin_ports.list_admins,
+    )
+
+    return {
+        "database": db,
+        "repo_users": repo_users,
+        "repo_slots": repo_slots,
+        "repo_bookings": repo_bookings,
+        "repo_waitlist": repo_waitlist,
+        "repo_logs": repo_logs,
+        "repo_specialists": repo_specialists,
+        "list_service": list_service,
+        "report_service": report_service,
+<<<<<<< HEAD
+        "staff_ports": staff_ports,
+        "student_ports": student_ports,
+=======
+>>>>>>> pr12
+        "user_service": UserService,
+        "booking_service": BookingService,
+        "slot_service": SlotService,
+        "waitlist_service": WaitlistService,
+        "adapter": adapter,
+        "settings": config,
+        # ЗАГЛУШКА Кирилла: передать готовый TestService, когда он появится.
+        "student_ports": ConnectedStudentPorts(UIRepository(db), repo_bookings, tz=config.TZ,
+                                               test_service=test_service),
+        "staff_ports": staff_ports,
+    }
+
+
+async def main() -> int:
+    adapter = None
+    dp = None
+    deps = None
+    try:
+        adapter = create_adapter()
+        if isinstance(adapter, CorporateAdapter) and (not adapter.corp_url or not adapter.corp_token):
+            raise ValueError("Corporate transport requires CORP_URL and CORP_TOKEN")
+        deps = _init_services(adapter)
+<<<<<<< HEAD
+        dp = create_dispatcher(adapter, deps=deps,
+                       student_ports=deps["student_ports"],
+                       staff_ports=deps["staff_ports"])
+        await dp.start_polling(adapter.bot, close_bot_session=False)
+=======
+        dp = create_dispatcher(adapter, deps=deps, staff_ports=deps["staff_ports"])
+        if isinstance(adapter, CorporateAdapter):
+            from bot.corporate_runtime import run_corporate
+            await run_corporate(dp, adapter)
+        else:
+            await dp.start_polling(adapter.bot, close_bot_session=False)
+>>>>>>> pr12
+        return 0
+    except ValueError as exc:
+        logger.error("Ошибка конфигурации: %s", exc)
+        return 1
+    except Exception:
+        logger.exception("Ошибка запуска бота")
+        return 1
+    finally:
+        if dp:
+            await dp.storage.close()
+        if adapter is not None:
+            await adapter.close()
+        if deps:
+            deps["database"].close()
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
+===== FILE: handlers/student_ports.py =====
+<<<<<<< HEAD
+"""Порты студенческих сценариев.
+
+Строки для UI содержат id, slot_id, start_at, specialist, specialist_type,
+status; записи дополнительно notified. user_id — внутренний id студента.
+
+start_test/answer_test — заглушки до подключения TestService (Кирилл).
+"""
+from __future__ import annotations
+
+
+class StudentPorts:
+    def __init__(self, *, repo_bookings=None, repo_waitlist=None,
+                 repo_slots=None, waitlist_service=None, booking_service=None):
+        self.repo_bookings = repo_bookings
+        self.repo_waitlist = repo_waitlist
+        self.repo_slots = repo_slots
+        self.waitlist_service = waitlist_service
+        self.booking_service = booking_service
+
+    def start_test(self, user_id):
+        raise NotImplementedError("TestService (Кирилл) не подключён")
+
+    def answer_test(self, user_id, test_id, question_id, answer_index):
+        raise NotImplementedError("TestService (Кирилл) не подключён")
+
+    def list_bookings(self, user_id):
+        if self.repo_bookings is None:
+            raise NotImplementedError("repo_bookings не передан в StudentPorts")
+        return self.repo_bookings.list_by_student(user_id)
+
+    def set_notified(self, booking_id, user_id, value):
+        if self.repo_bookings is None:
+            raise NotImplementedError("repo_bookings не передан в StudentPorts")
+        row = self.repo_bookings.get_by_id(booking_id)
+        if not row or int(row["student_id"]) != int(user_id):
+            return False
+        return self.repo_bookings.set_notified(booking_id, bool(value))
+
+    def list_queue(self, user_id):
+        if self.repo_waitlist is None:
+            raise NotImplementedError("repo_waitlist не передан в StudentPorts")
+        return self.repo_waitlist.list_my(user_id)
+
+    def queue_candidates(self, filters):
+        if self.repo_slots is None:
+            raise NotImplementedError("repo_slots не передан в StudentPorts")
+        return self.repo_slots.list_waitlist_candidates(filters)
+=======
+"""Интерфейс портов UI; рабочая реализация — bot.port_bindings.
+
+Базовые заглушки используются без DI и в изолированных тестах handlers.
+Production получает ConnectedStudentPorts с реальными репозиториями.
+Строки для UI должны содержать id, slot_id, start_at, specialist, specialist_type,
+status; записи дополнительно notified. user_id здесь — внутренний id студента.
+"""
+class StudentPorts:
+    def __init__(self, test_service=None):
+        self.test_service = test_service
+
+    def start_test(self, user_id):
+        """ЗАГЛУШКА Кирилла: запуск TestService, без расчётов в handler.
+
+        Локальное ожидание UI (ещё не контракт): Result(OK, {test_id,
+        question: {id, text, options: [str, ...]}}) либо RECOMMENDATION.
+        """
+        service = getattr(self, "test_service", None)
+        if service is None:
+            raise NotImplementedError("Кирилл: TestService.start пока не подключён")
+        return service.start(user_id)
+
+    def answer_test(self, user_id, test_id, question_id, answer_index):
+        """ЗАГЛУШКА Кирилла: следующий вопрос или Result(RECOMMENDATION,
+        {recommendation: mentor|psychologist|all}). Алгоритм принадлежит сервису.
+        """
+        service = getattr(self, "test_service", None)
+        if service is None:
+            raise NotImplementedError("Кирилл: приём ответа TestService не подключён")
+        return service.save_answer(user_id, test_id, question_id, answer_index)
+
+    def list_bookings(self, user_id):
+        raise NotImplementedError("Передайте ConnectedStudentPorts")
+
+    def set_notified(self, booking_id, user_id, value):
+        raise NotImplementedError("Передайте ConnectedStudentPorts")
+
+    def list_queue(self, user_id):
+        raise NotImplementedError("Передайте ConnectedStudentPorts")
+
+    def queue_candidates(self, filters):
+        raise NotImplementedError("Передайте ConnectedStudentPorts")
+>>>>>>> pr12
+===== FILE: services/booking_service.py =====
+"""BookingService. Ответственность: Васко.
+
+Работает поверх RepoSlots/RepoBookings (Иван). Сервис не формирует текстов —
+возвращает Result с кодом из services.results.
+
+Сигнатуры:
+    BookingService.book(student_id, slot_id, comment) -> Result   (static, совместимо с Вовой)
+    BookingService.cancel(student_id, booking_id) -> Result        (static)
+    BookingService.resend_if_not_notified(booking_id, user_id) -> bool (static)
+    BookingService.has_active(student_id, slot_id) -> bool          (static)
+    BookingService.cancel_by_slot(slot_id) -> list[int]             (static, для SlotService.close)
+
+Внутри — экземпляр `_Service` с DI репозиториев и clock.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Callable, Optional
+
+from db.repo_bookings import RepoBookings
+from db.repo_slots import RepoSlots
+from services.results import Codes, Result
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class _Service:
+    def __init__(
+        self,
+        repo_slots: RepoSlots,
+        repo_bookings: RepoBookings,
+        clock: Callable[[], datetime] = _utcnow,
+        close_before_min: int = 60,
+    ):
+        self.repo_slots = repo_slots
+        self.repo_bookings = repo_bookings
+        self.clock = clock
+        self.close_before_min = close_before_min
+
+    # --- book ---
+    def book(self, student_id: int, slot_id: int, comment: Optional[str] = None) -> Result:
+<<<<<<< HEAD
+=======
+        if self.repo_bookings.get_active_by_student(student_id, slot_id):
+            return Result(Codes.DUPLICATE, {"slot_id": slot_id})
+        slot = self.repo_slots.get(slot_id)
+        if slot is None:
+            return Result(Codes.NOT_FOUND, {"slot_id": slot_id})
+        start_at = _parse_dt(slot.get("start_at"))
+        if start_at is None:
+            return Result(Codes.INVALID, {"slot_id": slot_id})
+        # Изменение Вовы по согласованию: сервис тоже отклоняет прошедшее время,
+        # т.к. его могут вызвать без UI. Граница — начало слота, не конец.
+        now = self.clock()
+        if start_at <= now:
+            return Result(Codes.CLOSED, {"slot_id": slot_id})
+        if not self.repo_slots.try_book(slot_id, not_before=now.isoformat()):
+            return Result(Codes.SLOT_TAKEN, {"slot_id": slot_id})
+>>>>>>> pr12
+        try:
+            # Занятие слота и вставка брони — одна транзакция. Компенсация через
+            # repo_slots.release больше не нужна: при сбое откат делает репозиторий.
+            status, booking_id = self.repo_bookings.book_atomic(
+                slot_id=slot_id, student_id=student_id, comment=comment,
+            )
+        except Exception:
+            return Result(Codes.BOOKING_FAILED, {"slot_id": slot_id})
+
+        if status == "DUPLICATE":
+            return Result(Codes.DUPLICATE, {"slot_id": slot_id})
+        if status == "NOT_FOUND":
+            return Result(Codes.NOT_FOUND, {"slot_id": slot_id})
+        if status == "SLOT_TAKEN":
+            return Result(Codes.SLOT_TAKEN, {"slot_id": slot_id})
+        return Result(Codes.BOOKED, {"slot_id": slot_id, "booking_id": booking_id})
+
+    # --- cancel ---
+    def cancel(self, student_id: int, booking_id: int) -> Result:
+        row = self.repo_bookings.get_by_id(booking_id) if hasattr(self.repo_bookings, "get_by_id") else None
+        if row is None:
+            return Result(Codes.NOT_FOUND, {"booking_id": booking_id})
+        if row.get("student_id") != student_id:
+            return Result(Codes.FORBIDDEN, {"booking_id": booking_id})
+        # Изменение Вовы по согласованию: повтор отмены — успешный no-op.
+        # Иначе старая отменённая запись могла освободить слот чужой новой брони.
+        if row.get("status") == "cancelled":
+            return Result(Codes.OK, {"booking_id": booking_id})
+        if row.get("status") not in {"booked", "confirmed"}:
+            return Result(Codes.CLOSED, {"booking_id": booking_id})
+        slot = self.repo_slots.get(row["slot_id"])
+        if slot is None:
+            return Result(Codes.NOT_FOUND, {"slot_id": row["slot_id"]})
+        start_at = _parse_dt(slot["start_at"])
+        if start_at is not None:
+            delta_min = (start_at - self.clock()).total_seconds() / 60
+            if delta_min < self.close_before_min:
+                return Result(Codes.CLOSED, {"slot_id": slot["id"]})
+        # Условный переход и освобождение выполняются вместе в репозитории:
+        # одной проверки status выше недостаточно при параллельных отменах.
+        ok = self.repo_bookings.cancel_active_and_release(booking_id)
+        if not ok:
+<<<<<<< HEAD
+            return Result(Codes.NOT_FOUND, {"booking_id": booking_id})
+        # Отменённая бронь возвращает слот в пул свободных, иначе offer_next
+        # по нему не сработает.
+        self.repo_slots.release(row["slot_id"])
+=======
+            current = self.repo_bookings.get_by_id(booking_id)
+            code = Codes.NOT_FOUND if current is None else Codes.OK if current["status"] == "cancelled" else Codes.CLOSED
+            return Result(code, {"booking_id": booking_id})
+>>>>>>> pr12
+        return Result(Codes.OK, {"booking_id": booking_id})
+
+    def mark_reminded(self, booking_id: int) -> Result:
+        ok = self.repo_bookings.mark_reminded(booking_id, self.clock())
+        return Result(Codes.OK if ok else Codes.NOT_FOUND, {"booking_id": booking_id})
+
+    def expire_unconfirmed(self, deadline: datetime) -> list[int]:
+        touched: list[int] = []
+        for b in self.repo_bookings.list_unconfirmed_before(deadline):
+            if self.repo_bookings.update_status(b["id"], "cancelled"):
+                # Слот истёкшей брони возвращается в пул свободных.
+                self.repo_slots.release(int(b["slot_id"]))
+                touched.append(int(b["student_id"]))
+        return touched
+
+    # --- confirm / decline ---
+    def confirm(self, booking_id: int) -> Result:
+        ok = self.repo_bookings.update_status(booking_id, "confirmed")
+        return Result(Codes.OK if ok else Codes.NOT_FOUND, {"booking_id": booking_id})
+
+    def decline(self, booking_id: int) -> Result:
+        row = self.repo_bookings.get_by_id(booking_id) if hasattr(self.repo_bookings, "get_by_id") else None
+        ok = self.repo_bookings.update_status(booking_id, "cancelled")
+        if not ok:
+            return Result(Codes.NOT_FOUND, {"booking_id": booking_id})
+        # Отказ специалиста тоже возвращает слот в пул свободных.
+        if row is not None:
+            self.repo_slots.release(int(row["slot_id"]))
+        return Result(Codes.OK, {"booking_id": booking_id})
+
+    # --- cancel_by_slot ---
+    def cancel_by_slot(self, slot_id: int) -> list[int]:
+        touched: list[int] = []
+        for b in self.repo_bookings.list_active_by_slot(slot_id):
+            if self.repo_bookings.update_status(b["id"], "cancelled"):
+                touched.append(int(b["student_id"]))
+        return touched
+
+    # --- resend ---
+    def resend_if_not_notified(self, booking_id: int, user_id: int) -> bool:
+        rows = self.repo_bookings.list_not_notified(user_id)
+        for r in rows:
+            if int(r["id"]) == booking_id:
+                return True  # надо отправить; флаг notified ставит handler после успешной отправки
+        return False
+
+
+def _parse_dt(value: Any) -> Optional[datetime]:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    try:
+        s = str(value).replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+# ---------- Фасад со static-методами (совместимость с Вовой) ----------
+
+class BookingService:
+    _instance: Optional[_Service] = None
+
+    @classmethod
+    def init(cls, repo_slots: RepoSlots, repo_bookings: RepoBookings,
+             clock: Callable[[], datetime] = _utcnow,
+             close_before_min: int = 60) -> None:
+        cls._instance = _Service(repo_slots, repo_bookings, clock=clock,
+                                 close_before_min=close_before_min)
+
+    @classmethod
+    def _svc(cls) -> _Service:
+        if cls._instance is None:
+            raise RuntimeError("BookingService.init(...) не вызван")
+        return cls._instance
+
+    @staticmethod
+    def mark_reminded(booking_id: int) -> Result:
+        return BookingService._svc().mark_reminded(booking_id)
+
+    @staticmethod
+    def expire_unconfirmed(deadline: datetime) -> list[int]:
+        return BookingService._svc().expire_unconfirmed(deadline)
+
+    @staticmethod
+    def book(student_id: int, slot_id: int, comment: Optional[str] = None) -> Result:
+        return BookingService._svc().book(student_id, slot_id, comment)
+
+    @staticmethod
+    def cancel(student_id: int, booking_id: int) -> Result:
+        return BookingService._svc().cancel(student_id, booking_id)
+
+    @staticmethod
+    def confirm(booking_id: int) -> Result:
+        return BookingService._svc().confirm(booking_id)
+
+    @staticmethod
+    def decline(booking_id: int) -> Result:
+        return BookingService._svc().decline(booking_id)
+
+    @staticmethod
+    def cancel_by_slot(slot_id: int) -> list[int]:
+        return BookingService._svc().cancel_by_slot(slot_id)
+
+    @staticmethod
+    def resend_if_not_notified(booking_id: int, user_id: int) -> bool:
+        return BookingService._svc().resend_if_not_notified(booking_id, user_id)
+===== FILE: tests/test_booking_service.py =====
+"""Unit-тесты BookingService / SlotService на in-memory репозиториях."""
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from db.database import Database
+from db.repo_bookings import RepoBookings
+from db.repo_slots import RepoSlots
+from services.booking_service import BookingService
+from services.results import Codes
+
+
+class FakeRepoSlots(RepoSlots):
+    def __init__(self, db: Database):
+        super().__init__(db)
+        self._db = db
+
+    def get(self, slot_id):
+        return self._db.fetchone("SELECT * FROM slots WHERE id = ?", (slot_id,))
+
+    def try_book(self, slot_id, *, not_before=None):
+<<<<<<< HEAD
+        # not_before принимается для совместимости с RepoSlots: атомарный путь
+        # бронирования идёт через RepoBookings.book_atomic и сюда не попадает.
+=======
+>>>>>>> pr12
+        cur = self._db._conn.execute(
+            "UPDATE slots SET status='booked' WHERE id=? AND status='free' "
+            "AND (? IS NULL OR julianday(start_at)>julianday(?))", (slot_id, not_before, not_before)
+        )
+        return cur.rowcount == 1
+
+    def release(self, slot_id):
+        cur = self._db._conn.execute(
+            "UPDATE slots SET status='free' WHERE id=? AND status='booked'", (slot_id,)
+        )
+        return cur.rowcount == 1
+
+    def close(self, slot_id):
+        self._db.execute("UPDATE slots SET status='closed' WHERE id=?", (slot_id,))
+        return True
+
+
+class FakeRepoBookings(RepoBookings):
+    def __init__(self, db: Database):
+        super().__init__(db)
+        self._db = db
+
+<<<<<<< HEAD
+    def book_atomic(self, slot_id, student_id, comment=None, *, not_before=None):
+        # Реальный RepoBookings.book_atomic открыл бы отдельное соединение к
+        # db_path == ':memory:' и увидел пустую БД, поэтому работаем на соединении
+        # этого фейка — как остальные переопределённые методы.
+        conn = self._db._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            duplicate = conn.execute(
+                "SELECT 1 FROM bookings WHERE student_id=? AND slot_id=? "
+                "AND status IN ('booked','confirmed') LIMIT 1",
+                (student_id, slot_id),
+            ).fetchone()
+            if duplicate:
+                conn.commit()
+                return "DUPLICATE", None
+            cur = conn.execute(
+                "UPDATE slots SET status='booked' WHERE id=? AND status='free' "
+                "AND (? IS NULL OR julianday(start_at)>julianday(?))",
+                (slot_id, not_before, not_before),
+            )
+            if cur.rowcount != 1:
+                exists = conn.execute("SELECT 1 FROM slots WHERE id=?", (slot_id,)).fetchone()
+                conn.commit()
+                return ("SLOT_TAKEN" if exists else "NOT_FOUND"), None
+            cur = conn.execute(
+                "INSERT INTO bookings(slot_id, student_id, comment, status, notified) "
+                "VALUES(?,?,?, 'booked', 0)",
+                (slot_id, student_id, comment),
+            )
+            booking_id = cur.lastrowid
+            conn.commit()
+            return "BOOKED", booking_id
+        except Exception:
+            conn.rollback()
+            raise
+=======
+    def cancel_active_and_release(self, booking_id):
+        from unittest.mock import patch
+        # Run the real repository query against this fixture's memory connection.
+        with patch("db.repo_bookings.get_connection", return_value=self._db._conn):
+            return super().cancel_active_and_release(booking_id)
+>>>>>>> pr12
+
+    def insert(self, **kw):
+        cur = self._db._conn.execute(
+            "INSERT INTO bookings(slot_id, student_id, comment, status, notified) "
+            "VALUES(?,?,?, 'booked', 0)",
+            (kw["slot_id"], kw["student_id"], kw.get("comment")),
+        )
+        return cur.lastrowid
+
+    def get_active_by_student(self, student_id, slot_id):
+        return self._db.fetchone(
+            "SELECT * FROM bookings WHERE student_id=? AND slot_id=? "
+            "AND status IN ('booked','confirmed')",
+            (student_id, slot_id),
+        )
+
+    def list_active_by_slot(self, slot_id):
+        return self._db.fetchall(
+            "SELECT * FROM bookings WHERE slot_id=? AND status IN ('booked','confirmed')",
+            (slot_id,),
+        )
+
+    def list_not_notified(self, student_id):
+        return self._db.fetchall(
+            "SELECT * FROM bookings WHERE student_id=? AND notified=0", (student_id,)
+        )
+
+    def get_by_id(self, booking_id):
+        return self._db.fetchone("SELECT * FROM bookings WHERE id=?", (booking_id,))
+
+    def update_status(self, booking_id, status):
+        cur = self._db._conn.execute(
+            "UPDATE bookings SET status=? WHERE id=?", (status, booking_id)
+        )
+        return cur.rowcount == 1
+
+    def mark_reminded(self, booking_id, when):
+        cur = self._db._conn.execute(
+            "UPDATE bookings SET reminded_at=? WHERE id=?",
+            (when.isoformat(), booking_id),
+        )
+        return cur.rowcount == 1
+
+    def list_unconfirmed_before(self, deadline):
+        return self._db.fetchall(
+            "SELECT * FROM bookings WHERE status='booked' "
+            "AND (reminded_at IS NULL OR reminded_at < ?)",
+            (deadline.isoformat(),),
+        )
+
+
+def _setup():
+    db = Database(":memory:")
+    from pathlib import Path
+    db.executescript(Path("db/schema.sql").read_text(encoding="utf-8"))
+    db.execute("INSERT INTO users(messenger_id, role, full_name) VALUES('1','student','Студент')")
+    db.execute("INSERT INTO users(messenger_id, role, full_name) VALUES('2','specialist','Спец')")
+    db.execute("INSERT INTO specialists(user_id, type) VALUES(2, 'mentor')")
+    start = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+    end = (datetime.now(timezone.utc) + timedelta(days=3, hours=1)).isoformat()
+    db.execute(
+        "INSERT INTO slots(specialist_id, start_at, end_at, status) VALUES(1, ?, ?, 'free')",
+        (start, end),
+    )
+    return db, FakeRepoSlots(db), FakeRepoBookings(db)
+
+
+class BookingServiceTests(unittest.TestCase):
+    def _svc(self, close_before_min=60):
+        db, rs, rb = _setup()
+        BookingService.init(rs, rb, close_before_min=close_before_min)
+        return db, rs, rb
+
+    def test_book_ok(self):
+        _, _, _ = self._svc()
+        self.assertEqual(BookingService.book(1, 1).code, Codes.BOOKED)
+
+    def test_duplicate(self):
+        _, _, _ = self._svc()
+        self.assertEqual(BookingService.book(1, 1).code, Codes.BOOKED)
+        self.assertEqual(BookingService.book(1, 1).code, Codes.DUPLICATE)
+
+    def test_slot_taken(self):
+        db, _, _ = self._svc()
+        db.execute("UPDATE slots SET status='booked' WHERE id=1")
+        self.assertEqual(BookingService.book(1, 1).code, Codes.SLOT_TAKEN)
+
+    def test_cancel_before_limit(self):
+        db, _, _ = self._svc()
+        start = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+        end = (datetime.now(timezone.utc) + timedelta(minutes=90)).isoformat()
+        db.execute("UPDATE slots SET start_at=?, end_at=? WHERE id=1", (start, end))
+        r = BookingService.book(1, 1)
+        bid = r.data["booking_id"]
+        self.assertEqual(BookingService.cancel(1, bid).code, Codes.CLOSED)
+
+    def test_cancel_ok(self):
+        db, _, _ = self._svc()
+        start = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+        end = (datetime.now(timezone.utc) + timedelta(days=5, hours=1)).isoformat()
+        db.execute("UPDATE slots SET start_at=?, end_at=? WHERE id=1", (start, end))
+        r = BookingService.book(1, 1)
+        bid = r.data["booking_id"]
+        self.assertEqual(BookingService.cancel(1, bid).code, Codes.OK)
+
+    def test_cancel_foreign(self):
+        _, _, _ = self._svc()
+        r = BookingService.book(1, 1)
+        bid = r.data["booking_id"]
+        self.assertEqual(BookingService.cancel(999, bid).code, Codes.FORBIDDEN)
+
+    def test_cancel_by_slot_returns_all(self):
+        _, _, _ = self._svc()
+        r = BookingService.book(1, 1)
+        self.assertEqual(r.code, Codes.BOOKED)
+        touched = BookingService.cancel_by_slot(1)
+        self.assertEqual(touched, [1])
+
+    def test_resend(self):
+        _, _, _ = self._svc()
+        r = BookingService.book(1, 1)
+        bid = r.data["booking_id"]
+        self.assertTrue(BookingService.resend_if_not_notified(bid, 1))
+
+    def test_mark_reminded(self):
+        db, _, _ = self._svc()
+        r = BookingService.book(1, 1)
+        bid = r.data["booking_id"]
+        self.assertEqual(BookingService.mark_reminded(bid).code, Codes.OK)
+        row = db.fetchone("SELECT reminded_at FROM bookings WHERE id=?", (bid,))
+        self.assertIsNotNone(row["reminded_at"])
+
+    def test_expire_unconfirmed(self):
+        _, _, _ = self._svc()
+        BookingService.book(1, 1)
+        deadline = datetime.now(timezone.utc) + timedelta(days=1)
+        touched = BookingService.expire_unconfirmed(deadline)
+        self.assertEqual(touched, [1])
+
+
+class SlotServiceCloseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_close_cancels_bookings_and_notifies(self):
+        db, rs, rb = _setup()
+        from services.slot_service import SlotService
+        BookingService.init(rs, rb)
+        SlotService.init(rs, rb)
+
+        r = BookingService.book(1, 1)
+        self.assertEqual(r.code, Codes.BOOKED)
+
+        notified: list[tuple[int, str]] = []
+        async def notify(sid, text):
+            notified.append((sid, text))
+        result = await SlotService.close(1, notify=notify)
+        self.assertEqual(result.code, Codes.OK)
+        self.assertEqual(result.data["touched"], [1])
+        self.assertEqual(len(notified), 1)
+        self.assertEqual(notified[0][0], 1)
+
+        row = db.fetchone("SELECT status FROM bookings WHERE slot_id=1 AND student_id=1")
+        self.assertEqual(row["status"], "cancelled")
+        slot = db.fetchone("SELECT status FROM slots WHERE id=1")
+        self.assertEqual(slot["status"], "closed")
+
+    async def test_close_without_bookings(self):
+        db, rs, rb = _setup()
+        from services.slot_service import SlotService
+        SlotService.init(rs, rb)
+        async def notify(sid, t):
+            pass
+        result = await SlotService.close(1, notify=notify)
+        self.assertEqual(result.code, Codes.OK)
+        self.assertEqual(result.data["touched"], [])
+
+    async def test_close_notifies_offered_waitlist(self):
+        db, rs, rb = _setup()
+        from db.repo_waitlist import RepoWaitlist
+        from services.slot_service import SlotService
+        from services.waitlist_service import WaitlistService
+
+        BookingService.init(rs, rb)
+
+        class FakeRepoWaitlist(RepoWaitlist):
+            def __init__(self, db_):
+                super().__init__(db_)
+                self._db = db_
+
+            def list_by_slot_ordered(self, slot_id):
+                return self._db.fetchall(
+                    "SELECT * FROM waitlist WHERE slot_id=? ORDER BY created_at, id",
+                    (slot_id,),
+                )
+
+            def update_status(self, entry_id, status):
+                cur = self._db._conn.execute(
+                    "UPDATE waitlist SET status=? WHERE id=?", (status, entry_id)
+                )
+                return cur.rowcount == 1
+
+            def list_offered_by_slot(self, slot_id):
+                return self._db.fetchall(
+                    "SELECT * FROM waitlist WHERE slot_id=? AND status='offered' ORDER BY id",
+                    (slot_id,),
+                )
+
+        rw = FakeRepoWaitlist(db)
+        SlotService.init(rs, rb)
+        WaitlistService.init(rs, rw)
+
+        db.execute(
+            "INSERT INTO waitlist(slot_id, student_id, status) VALUES(1, 2, 'offered')"
+        )
+
+        sent: list[tuple[int, str]] = []
+        async def notify(sid, t):
+            sent.append((sid, t))
+        result = await SlotService.close(1, notify=notify)
+        self.assertEqual(result.code, Codes.OK)
+        self.assertTrue(any(sid == 2 and "Слот закрыт" in t for sid, t in sent))
+
+
+if __name__ == "__main__":
+    unittest.main()===== FILE: tests/test_ivan_tasks.py =====
+import csv
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from db.database import init_db, connection
+from db.repo_users import RepoUsers
+from db.repo_specialists import SpecialistRepository
+from db.repo_logs import RepoLogs
+from core.lists import ListService
+from handlers.staff_ports import StaffPorts
+from services.user_service import UserService
+from scripts.backup_db import backup_database
+
+
+class IvanTasksTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.db = self.root / "bot.db"
+        init_db(self.db)
+        self.users = RepoUsers(str(self.db))
+        self.specialists = SpecialistRepository(str(self.db))
+        self.logs = RepoLogs(str(self.db))
+        self.admin_id = self.users.create("9001", "admin", "Администратор")
+        self.student_id = self.users.create("1001", "student", "Старый студент")
+        UserService.init(type("DB", (), {"db_path": str(self.db)})())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_import_lists_accepts_bytes_and_saves_upload(self):
+<<<<<<< HEAD
+        from db.database import connection as db_connection
+        service = ListService(self.users, self.specialists, self.logs,
+                            self.root / "uploads",
+                            conn_factory=lambda: db_connection(str(self.db)))
+=======
+        service = ListService(self.users, self.specialists, self.logs, self.root / "uploads",
+                              conn_factory=lambda: connection(str(self.db)))
+>>>>>>> pr12
+        ports = StaffPorts(list_service=service, repo_users=self.users,
+                           user_service=UserService, db_path=str(self.db))
+        content = ("full_name,course,stream,role,messenger_id\n"
+                   "Новый студент,2,А,student,2002\n").encode("utf-8")
+        result = ports.import_lists(self.admin_id, "students.csv", content)
+        self.assertEqual(result.code, "UPLOAD_SUCCESS")
+        self.assertEqual(result.data["added"], 1)
+        self.assertTrue((self.root / "uploads" / "students.csv").exists())
+        self.assertFalse(self.users.is_active(self.student_id))
+        with connection(str(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM upload_log").fetchone()[0], 1)
+
+    def test_list_admins_requires_admin_and_masks_messenger_id(self):
+        ports = StaffPorts(repo_users=self.users, user_service=UserService)
+        admins = ports.list_admins(self.admin_id)
+        self.assertEqual(admins[0]["full_name"], "Администратор")
+        self.assertEqual(admins[0]["messenger_id"], "***9001")
+        with self.assertRaises(PermissionError):
+            ports.list_admins(self.student_id)
+
+    def test_backup_rotation_integrity_and_restore(self):
+        backup_dir = self.root / "backups"
+        with connection(str(self.db)) as conn:
+            conn.execute("INSERT INTO users(messenger_id,role,full_name) VALUES('3003','student','Для бэкапа')")
+        created = []
+        for _ in range(4):
+            created.append(backup_database(self.db, backup_dir, keep=3))
+        self.assertEqual(len(list(backup_dir.glob("bot_*.db"))), 3)
+        latest = sorted(backup_dir.glob("bot_*.db"))[-1]
+        conn = sqlite3.connect(latest)
+        try:
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM users WHERE messenger_id='3003'").fetchone()[0], 1)
+        finally:
+            conn.close()
+        restored = self.root / "restored.db"
+        src = sqlite3.connect(latest)
+        dst = sqlite3.connect(restored)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        conn = sqlite3.connect(restored)
+        try:
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            conn.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

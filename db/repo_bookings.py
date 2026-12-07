@@ -148,6 +148,26 @@ class RepoBookings:
             )
             return cur.rowcount == 1
 
+    def cancel_active_and_release(self, booking_id: int) -> bool:
+        """Отменяет только активную бронь и освобождает её слот атомарно."""
+        with get_connection(self.db_path) as conn:
+            changed = conn.execute(
+                "UPDATE bookings SET status='cancelled', "
+                "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+                "WHERE id=? AND status IN ('booked','confirmed')", (booking_id,))
+            if changed.rowcount != 1:
+                return False
+            # Изменение Вовы по согласованию: освобождение в одной транзакции
+            # с условной отменой. Повтор старой отмены не затронет новую бронь;
+            # при другой активной брони слот также нельзя объявлять свободным.
+            conn.execute(
+                "UPDATE slots SET status='free', "
+                "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+                "WHERE id=(SELECT slot_id FROM bookings WHERE id=?) AND status='booked' "
+                "AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.slot_id=slots.id "
+                "AND b.status IN ('booked','confirmed'))", (booking_id,))
+            return True
+
     def mark_reminded(self, booking_id: int, when: Any) -> bool:
         with get_connection(self.db_path) as conn:
             cur = conn.execute(

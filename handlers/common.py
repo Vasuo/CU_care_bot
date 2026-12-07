@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, Message
 
 from messenger.keyboards import keyboards
 from services.user_service import UserService
+from handlers.ui import retire_prompt, stale_notice
 
 from services.results import Codes, render
 from core.models import Role
@@ -58,6 +59,7 @@ async def guard(user_id: int, action: str | None = None) -> bool:
 
 
 async def show_menu(event, state, text="Выберите действие:"):
+    await retire_prompt(event, state)
     await state.clear()
     user = UserService.get_by_messenger_id(event.from_user.id)
     if not user or not user.get("is_active"):
@@ -87,9 +89,14 @@ def event_action(event, state_name=None, state_data=None):
     }
     if value in exact:
         return exact[value]
-    for prefix, action in (("staff:create", "slot_create"), ("staff:edit:", "slot_edit"),
-                           ("staff:delete:", "slot_delete"), ("staff:slots", "slot_edit"),
-                           ("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:retry:", "book"),
+    if isinstance(event, CallbackQuery) and state_name == "specialist:slot_form" and value.startswith(("staff:date:", "staff:duration:", "staff:save:", "staff:restart")):
+        return "slot_create" if (state_data or {}).get("operation") == "create" else "slot_edit"
+    for prefix, action in (("admin:report:", "reports"), ("admin:period:", "reports"), ("admin:bulk_", "bulk_create"), ("admin:template", "upload_lists"), ("staff:save:", "slot_edit"), ("staff:restart", "slot_edit"), ("staff:create", "slot_create"), ("staff:edit:", "slot_edit"),
+                           ("staff:delete:", "slot_delete"), ("staff:delete_yes:", "slot_delete"), ("staff:slots", "slot_edit"),
+                           ("staff:page:", "slot_edit"), ("staff:date:", "slot_edit"), ("staff:duration:", "slot_edit"),
+                           ("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:cancel_yes:", "cancel"), ("booking:retry:", "book"),
+                           ("booking:history", "my_bookings"), ("booking:list:", "my_bookings"), ("booking:new:", "book"),
+                           ("queue:list:", "queue_leave"), ("queue:choices:", "queue_join"),
                            ("queue:join:", "queue_join"), ("queue:leave", "queue_leave"),
                            ("filter:", "book"), ("page:", "book"),
                            ("admin:report:", "reports"),
@@ -101,7 +108,9 @@ def event_action(event, state_name=None, state_data=None):
             return "slot_create" if (state_data or {}).get("operation") == "create" else "slot_edit"
         return {"student:comment": "book", "student:test": "test_start",
                 "student:filters": "book", "admin:upload": "upload_lists",
-                "admin:bulk_create": "bulk_create", "specialist:slot_form": "slot_edit"}.get(state_name)
+                "admin:bulk_create": "bulk_create", "admin:report": "reports",
+                "admin:report_period": "reports",
+                "specialist:slot_form": "slot_edit", "specialist:delete_confirm": "slot_delete"}.get(state_name)
     return None
 
 
@@ -122,7 +131,8 @@ class ActionMiddleware(BaseMiddleware):
             adapter = data["adapter"]
             # Подтверждение обрабатываем до блокировки: ask_confirm ждёт этот callback.
             if isinstance(event, CallbackQuery) and (event.data or "").startswith("confirm:") and event.data != "confirm:back":
-                resolved = adapter.resolve_confirm(event)
+                resolve = getattr(adapter, "resolve_confirm", None)
+                resolved = resolve(event) if resolve else False
                 await event.answer("Ответ принят" if resolved else "Подтверждение устарело")
                 return
             user_id = event.from_user.id
@@ -136,7 +146,11 @@ class ActionMiddleware(BaseMiddleware):
                 if user_id not in self.sessions:
                     self.sessions.add(user_id)
                     if command not in ("/start", "/menu") and not await state.get_state():
-                        await show_menu(event, state, "сессия прервана, начните заново")
+                        if isinstance(event, CallbackQuery):
+                            await event.answer()
+                            await stale_notice(event)
+                        else:
+                            await show_menu(event, state, "сессия прервана, начните заново")
                         return
                 return await handler(event, data)
         except NotImplementedError:
@@ -148,7 +162,14 @@ class ActionMiddleware(BaseMiddleware):
             return None
         except Exception:
             logger.exception("handler failed: user=%s", event.from_user.id)
-            # Ошибка одного update не завершает polling.
+            # Действие могло уже сохраниться: не предлагаем слепой повтор.
+            from messenger.student_view import render as render_student
+            target = event.message if isinstance(event, CallbackQuery) else event
+            try:
+                if target:
+                    await target.answer(render_student("unexpected"), reply_markup=keyboards.staff_back())
+            except Exception:
+                logger.warning("Unable to send failure notice")
             return None
 
 
@@ -175,6 +196,7 @@ def create_fallback_router():
 
     @router.callback_query()
     async def fallback_callback(callback: CallbackQuery, state):
-        await show_menu(callback, state, "сессия прервана, начните заново")
+        await callback.answer()
+        await stale_notice(callback)
 
     return router

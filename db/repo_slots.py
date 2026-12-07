@@ -68,11 +68,15 @@ class RepoSlots:
                 ids.append(int(cur.lastrowid))
         return ids
 
-    def try_book(self, slot_id: int) -> bool:
+    def try_book(self, slot_id: int, *, not_before: str | None = None) -> bool:
         with connection(self.db_path) as conn:
             cur = conn.execute(
                 "UPDATE slots SET status='booked', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
-                "WHERE id=? AND status='free'", (slot_id,))
+                # Проверяем актуальное время в том же UPDATE, что занимает слот:
+                # между чтением сервиса и записью расписание могло измениться.
+                "WHERE id=? AND status='free' "
+                "AND (? IS NULL OR julianday(start_at)>julianday(?))",
+                (slot_id, not_before, not_before))
             return cur.rowcount == 1
 
     def release(self, slot_id: int) -> bool:

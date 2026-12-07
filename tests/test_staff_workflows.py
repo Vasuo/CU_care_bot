@@ -4,10 +4,37 @@ from unittest.mock import patch
 from tests import test_week1 as support
 from bot.main import create_dispatcher
 from handlers.staff_ports import StaffPorts
-from handlers.admin import UploadBuffer, MAX_UPLOAD
+from handlers.admin import UploadBuffer, MAX_UPLOAD, bulk_template
+from handlers.specialist import interval
+from messenger.staff_view import render
 from services.results import Codes, Result
 from handlers.common import guard
 from aiogram.types import User
+
+
+class SlotInputParsing(unittest.TestCase):
+    def test_multiline_and_legacy_intervals_match(self):
+        expected = interval("2030-12-02 10:00;2030-12-02 11:00")
+        for separator in ("\n", "\r\n"):
+            with self.subTest(separator=separator):
+                actual = interval(separator.join(("2030-12-02 10:00", "2030-12-02 11:00")))
+                self.assertEqual(actual, expected)
+                self.assertIsNotNone(actual[0].tzinfo)
+
+    def test_multiline_and_legacy_bulk_match(self):
+        fields = ("99", "2030-12-02", "2030-12-06", "10:00", "12:00", "60", "1,2,3,4,5")
+        expected = bulk_template(";".join(fields), 2)
+        for separator in ("\n", "\r\n"):
+            with self.subTest(separator=separator):
+                self.assertEqual(bulk_template(separator.join(fields), 2), expected)
+
+    def test_empty_or_extra_fields_are_rejected(self):
+        for text in ("2030-12-02 10:00\n\n2030-12-02 11:00", "2030-12-02 10:00\n", "bad\ndate"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                interval(text)
+        for text in ("99\n2030-12-02\n2030-12-06\n10:00\n12:00\n\n1", "99\n2030-12-02\n2030-12-06\n10:00\n12:00\n60\n1\nextra"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                bulk_template(text, 2)
 
 
 class Ports(StaffPorts):
@@ -50,8 +77,9 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
         await self.feed(3, callback="staff:create")
         await self.feed(3, "плохая дата")
         self.assertEqual(await self.state(3).get_state(), "specialist:slot_form")
+        self.assertTrue(any(render("datetime_error") in (text or "") for text in self.texts()))
         with patch("handlers.specialist.SlotService.create", return_value=Result(Codes.OK)) as create:
-            await asyncio.gather(self.feed(3, "2030-12-02 10:00;2030-12-02 11:00"), self.feed(3, "2030-12-02 10:00;2030-12-02 11:00"))
+            await asyncio.gather(self.feed(3, "2030-12-02 10:00\n2030-12-02 11:00"), self.feed(3, "2030-12-02 10:00\n2030-12-02 11:00"))
             create.assert_called_once()
             self.assertEqual(create.call_args.args[0], 99)
             self.assertEqual(create.call_args.kwargs["created_by"], 3)
@@ -72,7 +100,7 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
         await self.feed(3, callback="staff:edit:10")
         self.ports.rows[0]["specialist_id"] = 77
         with patch("handlers.specialist.SlotService.edit") as edit:
-            await self.feed(3, "2030-12-02 10:00;2030-12-02 11:00")
+            await self.feed(3, "2030-12-02 10:00\n2030-12-02 11:00")
             edit.assert_not_called()
         self.assertIsNone(await self.state(3).get_state())
 
@@ -83,7 +111,11 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
             return Result(Codes.OK)
         with patch("handlers.specialist.SlotService.delete", side_effect=delete) as call:
             await self.feed(3, callback="staff:delete:10")
-            await self.feed(3, callback="staff:delete:10")
+            call.assert_not_called()
+            pending = (await self.state(3).get_data())["pending_delete"]
+            callback = f"staff:delete_yes:10:{pending['token']}"
+            await self.feed(3, callback=callback)
+            await self.feed(3, callback=callback)
             call.assert_called_once_with(10)
         self.assertTrue(any("Список пуст" in (t or "") for t in self.texts()))
 
@@ -92,7 +124,8 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
         await self.feed(2, callback="admin:create_slots")
         await self.feed(2, "неверный шаблон")
         self.assertEqual(await self.state(2).get_state(), "admin:bulk_create")
-        text = "99;2030-12-01;2030-12-03;10:00;12:00;60;1,2,3,4,5,6,7"
+        self.assertTrue(any(render("bulk_format_error") in (text or "") for text in self.texts()))
+        text = "99\n2030-12-01\n2030-12-03\n10:00\n12:00\n60\n1,2,3,4,5,6,7"
         with patch("handlers.admin.SlotService.bulk_create", return_value=[Result(Codes.OK), Result(Codes.INVALID)]) as bulk:
             await asyncio.gather(self.feed(2, text), self.feed(2, text))
             bulk.assert_called_once()
@@ -149,13 +182,13 @@ class StaffWorkflows(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.ports, "list_admins", side_effect=NotImplementedError):
             with self.assertLogs("cunitar.handlers", level="WARNING"):
                 await self.feed(2, "/admins")
-        self.assertTrue(any("подключ" in (t or "") for t in self.texts()))
+        self.assertTrue(any("временно недоступно" in (t or "") for t in self.texts()))
 
     async def test_edit_happy_path_and_guard_action(self):
         await self.feed(3, "/start")
         await self.feed(3, callback="staff:edit:10")
         with patch("handlers.common.guard", wraps=guard) as check, patch("handlers.specialist.SlotService.edit", return_value=Result(Codes.OK)) as edit:
-            await self.feed(3, "2030-12-02 10:00;2030-12-02 11:00")
+            await self.feed(3, "2030-12-02 10:00\n2030-12-02 11:00")
             edit.assert_called_once()
             self.assertEqual(edit.call_args.args[0], 10)
             check.assert_awaited_with(3, "slot_edit")

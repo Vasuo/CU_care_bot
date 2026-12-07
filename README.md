@@ -1,5 +1,8 @@
 # CU care bot — Telegram-бот записи к специалистам
 
+Корпоративный режим Битрикс24: [подключение](docs/corporate.md) и
+[API-контракт](docs/corporate_api.md).
+
 Прототип: запись студентов к наставникам и психологам через Telegram-бота.
 Python 3.11+, aiogram 3.x, SQLite (WAL), unittest.
 
@@ -14,6 +17,9 @@ python app.py
 ```
 
 Заполни `.env` (`BOT_TOKEN`, `ADMIN_SEED_IDS`) — пример в `.env.example`.
+Для запуска напрямую через Python экспортируй эти переменные и `DB_PATH`
+в окружение оболочки: приложение самостоятельно `.env` не читает.
+При запуске через Compose файл загружается автоматически (инструкция ниже).
 Без настоящего токена запуск завершится понятным сообщением.
 
 Демо-данные (1 наставник, 1 психолог, 1 студент, 70 слотов на 7 дней):
@@ -47,12 +53,12 @@ CI: `.github/workflows/tests.yml`.
 
 ## Зоны ответственности
 
-Локальный источник соглашений — `project_rules/CONTRACT.md` (не публикуется).
+Локальный источник соглашений — раздел «Контракт команды» в `AGENT.md` (не публикуется).
 
 - **Васко** — конфиг, `UserService`, `guard`, `BookingService`, `Result`/`render`, `db/database.py`, `db/repo_users.py`.
-- **Кирилл** — `SlotService`, `WaitlistService`, `scheduler_service.py`, тесты.
+- **Кирилл** — `SlotService`, `WaitlistService`, `TestService`, `scheduler_service.py`, тесты.
 - **Иван** — схема, `repo_slots/bookings/waitlist/logs`, `seed_admin`.
-- **Лев** — `CorporateAdapter` (заглушка, вне v1).
+- **Лев** — HTTP-транспорт `CorporateAdapter`.
 - **Вова** — `bot/main.py`, `TelegramAdapter`, `keyboards`, `handlers/*`, UI.
 
 ## Что готово
@@ -61,21 +67,79 @@ CI: `.github/workflows/tests.yml`.
 - Репозитории, `seed_admin`, `init_db`.
 - Сервисы: `UserService`, `BookingService`, `SlotService` (включая async `close` с каскадом и уведомлениями), `WaitlistService` (включая атомарный `offer_next` с `BEGIN IMMEDIATE`).
 - Handlers всех ролей, FSM, `guard` + `ACTION_ROLES`, middleware сериализации и восстановления сессии.
-- Адаптеры: `TelegramAdapter` (рабочий), `CorporateAdapter` (заглушка).
+- Адаптеры: `TelegramAdapter` и HTTP-транспорт `CorporateAdapter`; мост Dispatcher — в `bot/corporate_runtime.py`. Корпоративный стенд требует отдельного smoke.
 - Scheduler-каркас (`services/scheduler_service.py`) — задачи пока логи-заглушки.
 - Демо-сид `scripts/seed_demo.py`.
-- Тесты: 98 unittest, включая интеграционный `test_repo_waitlist_integration.py` на реальном SQLite.
+- Рабочие UI-порты: история записей, сохранение `notified`, очередь с позициями и кандидатами, профиль и слоты специалиста, импорт CSV и четыре отчёта.
+- Интеграционные тесты `test_real_ports.py`: Dispatcher, реальные порты, сервисы и временный SQLite; подменён только HTTP Telegram.
 
 ## Что осталось (P1/P2)
 
-- **`TestService`** — тест-опрос 4–5 вопросов (UI есть, бизнеса нет).
 - **Реальные задачи scheduler** (`remind_day_before`, `expire_unconfirmed`, `offer_timeout`, `close_before_hour`).
-- **`ListService`** подключить к `StaffPorts.import_lists` (сейчас `NotImplementedError`).
-- **`ReportService`** подключить к `admin:reports` (сейчас заглушка).
-- **`StudentPorts`**: `start_test`, `answer_test`, `list_bookings`, `set_notified`, `list_queue`, `queue_candidates` — `NotImplementedError`.
-- **`StaffPorts`**: `specialist_id`, `list_slots`, `import_lists`, `list_admins` — `NotImplementedError`.
+- **`TestService` Кирилла** отсутствует. Зависимость можно передать через `_init_services(adapter, test_service=...)`; пока доступен явный пропуск.
+- Готовый провайдер `/admins` Ивана подключён. После обновлений команды отмена освобождает слот; переход к офферу проверяется интеграционным тестом через явный `WaitlistService.offer_next`.
 - **`SlotService.init`** не принимает `adapter` — уведомления при `close` в проде пока не уходят (P1, B6).
 - Рефакторинг: `core/lists.py` импортирует `db.*`; два стиля БД; синглтоны вместо DI; дубли `render`; `ACTION_ROLES["menu:queue"]` семантически неверен; ленивый импорт `WaitlistService` в `SlotService.close`.
+
+## Контракты сервисов для UI
+
+Production создаёт `ConnectedStudentPorts` и `ConnectedStaffPorts` в `bot/main.py`.
+Портам разрешены вызовы репозиториев; handlers работают через порты и сервисы.
+Недостающие выборки вынесены в отдельный `db/repo_ui.py`, SQL остаётся в репозиториях.
+ID в портах — внутренние `users.id`/`specialists.id`; даты выдаются в `ZoneInfo(settings.TZ)`.
+
+Точка подключения опроса Кирилла — параметр `test_service` в `ConnectedStudentPorts`:
+
+- `start(user_id)` и `save_answer(user_id, test_id, question_id, answer_index)` возвращают `Result`.
+- `OK`: `{test_id, question: {id, text, options: [str, ...]}}`.
+- `RECOMMENDATION`: `{recommendation: mentor|psychologist|all}` завершает опрос и задаёт фильтр.
+- Необязательный `skip(user_id, test_id)` возвращает `TEST_SKIPPED` или `OK`; без него UI пропускает опрос самостоятельно.
+- Сервис отвечает за вопросы, подсчёт и сохранение в `test_results`. В текущей версии его нет: доступен явный пропуск, готовность реального опроса не заявляется.
+
+Провайдер `/admins` Ивана подключается через `admins_provider(actor_id) -> list[dict]`
+с `{id, full_name}`. Изменение ролей в UI не предусмотрено. ListService и
+ReportService получают фабрику соединений в единой production-сборке.
+
+`tests/test_integration_booking.py` проверяет бронь, историю, отмену, очередь
+join/leave и явный оффер на временной SQLite без подмены бизнес-сервисов или портов.
+Временный файл нужен потому, что текущие репозитории открывают отдельные соединения:
+обычный `:memory:` дал бы им разные БД. Реальный опрос ожидает сервис Кирилла.
+
+Корпоративный запуск выбирает `run_corporate` и пишет `corporate adapter started`.
+Подключение polling/webhook, ожидание подтверждений и контракт HTTP-шлюза:
+[docs/CORPORATE_ADAPTER.md](docs/CORPORATE_ADAPTER.md). Нативные API платформы и
+живой корпоративный smoke этим контрактом не подтверждаются.
+Проверка в том же файле запускает main с настоящим CorporateAdapter и локальным
+HTTP-сервером; живой корпоративный стенд этим не проверяется.
+
+## Docker Compose
+
+Требуются Docker Engine с Compose v2 и заполненный `.env` рядом с `compose.yaml`.
+Compose передаёт его в окружение; сам Python-приложение `.env` не загружает.
+Для запуска без Docker переменные нужно экспортировать в оболочке.
+
+```sh
+cp .env.example .env
+# Укажите реальный BOT_TOKEN и ADMIN_SEED_IDS в .env.
+docker compose up -d --build
+docker compose logs --tail=100 bot
+```
+
+База, отчёты и архивы импорта сохраняются в томе `bot_data`.
+В контейнере `DB_PATH` всегда `/app/data/bot.db`, независимо от значения в `.env`.
+Образ работает от пользователя без root; секреты, локальные инструкции и БД исключены из build context.
+
+Демо-данные добавлять только в тестовое окружение: ID демонстрационных пользователей
+не совпадают с настоящими Telegram ID. Для первичной подготовки тестового стенда:
+
+```sh
+docker compose --profile demo run --rm --build seed_demo
+docker compose up -d --build
+```
+
+Повторный запуск `seed_demo` в тот же день не дублирует данные. Команда `down` сохраняет
+том; `down -v` удаляет данные. Фактическая сборка и запуск требуют отдельной проверки
+на машине с Docker; эти команды не означают, что стенд уже проверен.
 
 ## Деплой (VPS, Ubuntu)
 

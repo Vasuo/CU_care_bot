@@ -41,11 +41,29 @@ class _Service:
 
     # --- book ---
     def book(self, student_id: int, slot_id: int, comment: Optional[str] = None) -> Result:
+        # Ранняя проверка дубля сохраняет приоритет кодов: DUPLICATE важнее
+        # SLOT_TAKEN/CLOSED. Гонку закрывает book_atomic.
+        if self.repo_bookings.get_active_by_student(student_id, slot_id):
+            return Result(Codes.DUPLICATE, {"slot_id": slot_id})
+        slot = self.repo_slots.get(slot_id)
+        if slot is None:
+            return Result(Codes.NOT_FOUND, {"slot_id": slot_id})
+        start_at = _parse_dt(slot.get("start_at"))
+        if start_at is None:
+            return Result(Codes.INVALID, {"slot_id": slot_id})
+        # Изменение Вовы по согласованию: сервис тоже отклоняет прошедшее время,
+        # т.к. его могут вызвать без UI. Граница — начало слота, не конец.
+        now = self.clock()
+        if start_at <= now:
+            return Result(Codes.CLOSED, {"slot_id": slot_id})
         try:
             # Занятие слота и вставка брони — одна транзакция. Компенсация через
             # repo_slots.release больше не нужна: при сбое откат делает репозиторий.
+            # not_before повторяет проверку времени внутри того же UPDATE, что
+            # занимает слот: между чтением выше и записью расписание могло измениться.
             status, booking_id = self.repo_bookings.book_atomic(
                 slot_id=slot_id, student_id=student_id, comment=comment,
+                not_before=now.isoformat(),
             )
         except Exception:
             return Result(Codes.BOOKING_FAILED, {"slot_id": slot_id})
@@ -65,6 +83,12 @@ class _Service:
             return Result(Codes.NOT_FOUND, {"booking_id": booking_id})
         if row.get("student_id") != student_id:
             return Result(Codes.FORBIDDEN, {"booking_id": booking_id})
+        # Изменение Вовы по согласованию: повтор отмены — успешный no-op.
+        # Иначе старая отменённая запись могла освободить слот чужой новой брони.
+        if row.get("status") == "cancelled":
+            return Result(Codes.OK, {"booking_id": booking_id})
+        if row.get("status") not in {"booked", "confirmed"}:
+            return Result(Codes.CLOSED, {"booking_id": booking_id})
         slot = self.repo_slots.get(row["slot_id"])
         if slot is None:
             return Result(Codes.NOT_FOUND, {"slot_id": row["slot_id"]})
@@ -73,12 +97,13 @@ class _Service:
             delta_min = (start_at - self.clock()).total_seconds() / 60
             if delta_min < self.close_before_min:
                 return Result(Codes.CLOSED, {"slot_id": slot["id"]})
-        ok = self.repo_bookings.update_status(booking_id, "cancelled")
+        # Условный переход и освобождение выполняются вместе в репозитории:
+        # одной проверки status выше недостаточно при параллельных отменах.
+        ok = self.repo_bookings.cancel_active_and_release(booking_id)
         if not ok:
-            return Result(Codes.NOT_FOUND, {"booking_id": booking_id})
-        # Отменённая бронь возвращает слот в пул свободных, иначе offer_next
-        # по нему не сработает.
-        self.repo_slots.release(row["slot_id"])
+            current = self.repo_bookings.get_by_id(booking_id)
+            code = Codes.NOT_FOUND if current is None else Codes.OK if current["status"] == "cancelled" else Codes.CLOSED
+            return Result(code, {"booking_id": booking_id})
         return Result(Codes.OK, {"booking_id": booking_id})
 
     def mark_reminded(self, booking_id: int) -> Result:
