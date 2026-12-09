@@ -105,6 +105,7 @@ async def run_corporate(dp, adapter, *, stop=None, poll_interval=1):
                               int(os.environ.get("CORP_LISTEN_PORT", "8081"))).start()
         await dp.emit_startup(bot=bot)
         logger.info("corporate adapter started")
+        logging.getLogger("cunitar.corporate").info("corporate adapter started")
         for sequence in itertools.count(1):
             if stop.is_set():
                 break
