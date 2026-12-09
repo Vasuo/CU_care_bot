@@ -127,8 +127,9 @@ class Keyboards:
 
     # ---------------- фильтры ----------------
 
+    # Запись к наставнику отключена в v1; тип mentor сохранён на будущее.
     def filters_keyboard(self, specialist_filter: str = "all", time_filter: str = "all", specialists=None, type_filter="all") -> Any:
-        """Фильтры: тип / специалист / время / применить / сброс."""
+        """Фильтры: специалист / время / применить / сброс (тип — только психолог)."""
         import aiogram.types as at
 
         rows = []
@@ -140,9 +141,7 @@ class Keyboards:
                 rows.append([at.InlineKeyboardButton(text=("✓ " if str(sid) == str(specialist_filter) else "") + str(row.get("specialist", "Специалист")), callback_data=f"filter:specialist:{sid}")])
         mark = lambda selected, label: ("✓ " if selected else "") + label
         return at.InlineKeyboardMarkup(inline_keyboard=rows + [
-            [at.InlineKeyboardButton(text=mark(type_filter == "mentor", "Наставник"), callback_data=f"{Callback.FILTER_TYPE}:mentor"),
-             at.InlineKeyboardButton(text=mark(type_filter == "psychologist", "Психолог"), callback_data=f"{Callback.FILTER_TYPE}:psychologist")],
-            [at.InlineKeyboardButton(text=mark(type_filter == "all", "Все типы"), callback_data=f"{Callback.FILTER_TYPE}:all"),
+            [at.InlineKeyboardButton(text=mark(type_filter == "psychologist", "Психолог"), callback_data=f"{Callback.FILTER_TYPE}:psychologist"),
              at.InlineKeyboardButton(text=mark(specialist_filter == "all", "Все специалисты"), callback_data=f"{Callback.FILTER_SPECIALIST}:all")],
             [at.InlineKeyboardButton(text=mark(time_filter == "all", "Любое время"), callback_data=f"{Callback.FILTER_TIME}:all")],
             [at.InlineKeyboardButton(text=mark(time_filter == "next_month", "Ближайший месяц"), callback_data=f"{Callback.FILTER_TIME}:next_month"),

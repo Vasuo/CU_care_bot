@@ -186,6 +186,44 @@ class RepoBookings:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    # Методы scheduler (Кирилл, неделя 1/волна 1). Старый list_unconfirmed_before
+    # остаётся: на нём держатся тесты; он смешивал напоминание и истечение,
+    # поэтому для expire_unconfirmed используется выборка по времени слота.
+
+    def list_unconfirmed_starting_before(self, cutoff: Any) -> list[dict]:
+        """Брони без подтверждения (booked) по слотам, начинающимся до cutoff."""
+        # datetime -> isoformat: str(datetime) даёт пробел вместо 'T' и ломает
+        # лексикографическое сравнение с start_at.
+        cutoff = cutoff.isoformat() if hasattr(cutoff, "isoformat") else str(cutoff)
+        with get_connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT b.* FROM bookings b JOIN slots s ON s.id=b.slot_id "
+                "WHERE b.status='booked' AND s.start_at <= ? ORDER BY s.start_at, b.id",
+                (cutoff,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def list_for_reminder(self, from_at: Any, to_at: Any) -> list[dict]:
+        """Активные брони (booked/confirmed) со слотом в окне [from_at, to_at]
+        и reminded_at IS NULL. messenger_id берётся из users (Telegram ID),
+        specialist_name — ФИО специалиста для текста напоминания."""
+        with get_connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT b.id AS booking_id, b.slot_id AS slot_id, s.start_at AS start_at, "
+                "b.student_id AS student_id, u.messenger_id AS messenger_id, "
+                "su.full_name AS specialist_name "
+                "FROM bookings b "
+                "JOIN slots s ON s.id=b.slot_id "
+                "JOIN specialists sp ON sp.id=s.specialist_id "
+                "JOIN users su ON su.id=sp.user_id "
+                "JOIN users u ON u.id=b.student_id "
+                "WHERE b.status IN ('booked','confirmed') AND b.reminded_at IS NULL "
+                "AND s.start_at >= ? AND s.start_at <= ? "
+                "ORDER BY s.start_at, b.id",
+                (str(from_at), str(to_at)),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     # Дополнительные методы недели 2.
 
     def create(

@@ -140,6 +140,25 @@ class RepoWaitlist:
             )
             return cur.rowcount == 1
 
+    def list_expired_offers(self, cutoff: Any) -> list[dict]:
+        """Офферы, истёкшие до cutoff (scheduler offer_timeout)."""
+        with get_connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM waitlist WHERE status='offered' AND offered_at < ? "
+                "ORDER BY offered_at, id",
+                (str(cutoff),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def delete_expired_before(self, cutoff: Any) -> int:
+        """Удаляет expired-записи старше cutoff (scheduler cleanup_offers)."""
+        with get_connection(self.db_path) as conn:
+            cur = conn.execute(
+                "DELETE FROM waitlist WHERE status='expired' AND created_at < ?",
+                (str(cutoff),),
+            )
+            return int(cur.rowcount)
+
     def my_position(self, slot_id: int, student_id: int) -> int | None:
         with get_connection(self.db_path) as conn:
             rows = conn.execute(

@@ -79,7 +79,7 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         await self.open_slots()
         await self.feed(callback=f"slot:select:{slot}")
         card = self.texts()[-1]
-        for expected in ("Mentor Name", "Наставник", "01.12.2035 12:00", "01.12.2035 13:00", "Europe/Moscow"):
+        for expected in ("Mentor Name", "Психолог", "01.12.2035 12:00", "01.12.2035 13:00", "Europe/Moscow"):
             self.assertIn(expected, card)
         await self.feed(callback="comment:skip")
         self.assertEqual(len(self.ports.list_bookings(self.student)), 1)
@@ -118,7 +118,7 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         await self.feed(3, callback=confirm)
         self.assertEqual(self.slots.get(slot)["status"], "booked")
         other_user = self.users.create("7", "specialist", "Other")
-        other_sid = self.specialists.create(other_user, "mentor")
+        other_sid = self.specialists.create(other_user, "psychologist")
         other_slot = self.slot(2, specialist_id=other_sid)
         await self.feed(3, callback=f"staff:delete:{other_slot}")
         self.assertIsNotNone(self.slots.get(other_slot))

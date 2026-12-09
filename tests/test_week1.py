@@ -90,12 +90,13 @@ class WeekOne(unittest.IsolatedAsyncioTestCase):
         await self.feed(text="/start")
         await asyncio.gather(self.feed(text="Записаться"), self.feed(text="Записаться"))
         self.assertEqual(await self.state(1).get_state(), "student:test")
-        self.assertEqual(sum("Опрос временно недоступен" in (t or "") for t in self.texts()), 1)
+        self.assertEqual(sum("Опрос отменён" in (t or "") for t in self.texts()), 1)
         await self.feed(callback="action:skip_test")
         self.assertEqual(await self.state(1).get_state(), "student:filters")
         with patch("services.slot_service.SlotService.list_free", return_value=[]):
-            await self.feed(callback="filter:type:mentor")
-        self.assertEqual((await self.state(1).get_data())["type"], "mentor")
+            # Запись к наставнику отключена: кнопки mentor/all убраны, фильтр — психолог.
+            await self.feed(callback="filter:type:psychologist")
+        self.assertEqual((await self.state(1).get_data())["type"], "psychologist")
         with patch("services.slot_service.SlotService.list_free", return_value=[]):
             await self.feed(callback="filter:apply")
         self.assertEqual(await self.state(1).get_state(), "student:filters")

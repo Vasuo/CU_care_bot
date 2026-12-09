@@ -112,7 +112,10 @@ class _Service:
 
     def expire_unconfirmed(self, deadline: datetime) -> list[int]:
         touched: list[int] = []
-        for b in self.repo_bookings.list_unconfirmed_before(deadline):
+        # Выборка по времени начала слота (deadline = now + CONFIRM_WINDOW_MIN).
+        # Старый list_unconfirmed_before фильтровал по reminded_at и смешивал
+        # напоминание с истечением; сам метод репозитория сохранён для тестов.
+        for b in self.repo_bookings.list_unconfirmed_starting_before(deadline):
             if self.repo_bookings.update_status(b["id"], "cancelled"):
                 # Слот истёкшей брони возвращается в пул свободных.
                 self.repo_slots.release(int(b["slot_id"]))

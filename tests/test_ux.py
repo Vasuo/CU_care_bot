@@ -34,10 +34,10 @@ class UserExperience(unittest.IsolatedAsyncioTestCase):
         self.slot()
         await self.open_slots()
         await self.feed(callback="filter:back")
-        await self.feed(callback="filter:type:mentor")
+        await self.feed(callback="filter:type:psychologist")
         await self.feed(callback=f"filter:specialist:{self.sid}")
         labels = [button.text for button in self.buttons()]
-        self.assertIn("✓ Наставник", labels)
+        self.assertIn("✓ Психолог", labels)
         self.assertIn("✓ Mentor Name", labels)
         self.assertIn("Любое время", " ".join(labels))
         self.assertFalse(any("all" in label or "next_month" in label for label in labels))
@@ -78,7 +78,7 @@ class UserExperience(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(b.callback_data.startswith("booking:retry:") for b in self.buttons()))
         await self.feed(callback=f"booking:new:{bid}")
         self.assertEqual(await self.state(1).get_state(), "student:filters")
-        self.assertEqual((await self.state(1).get_data())["type"], "mentor")
+        self.assertEqual((await self.state(1).get_data())["type"], "psychologist")
         self.assertEqual(self.bookings.list_active_by_slot(slot), [])
 
     async def test_specialist_wizard_previews_before_saving(self):
@@ -229,15 +229,16 @@ class UserExperience(unittest.IsolatedAsyncioTestCase):
         await self.open_slots()
         await self.feed(callback="filter:type:psychologist")
         actions = [b.callback_data for b in self.buttons()]
+        # Оба специалиста теперь психологи: фильтр типа не скрывает никого из них.
         self.assertIn(f"filter:specialist:{sid}", actions)
-        self.assertNotIn(f"filter:specialist:{self.sid}", actions)
-        await self.feed(callback=f"filter:specialist:{self.sid}")
-        self.assertEqual((await self.state(1).get_data())["specialist"], "all")
+        self.assertIn(f"filter:specialist:{self.sid}", actions)
         await self.feed(callback=f"filter:specialist:{sid}")
         await self.feed(callback="filter:apply")
         self.assertEqual((await self.state(1).get_data())["visible_slots"], [available])
-        await self.feed(callback="filter:type:all")
-        self.assertIn(f"filter:specialist:{self.sid}", [b.callback_data for b in self.buttons()])
+        # Кнопки mentor/all удалены: старые колбэки отклоняются, состояние не меняется.
+        for stale in ("filter:type:mentor", "filter:type:all"):
+            await self.feed(callback=stale)
+        self.assertEqual((await self.state(1).get_data())["type"], "psychologist")
 
     async def test_past_active_bookings_offer_new_time_in_history(self):
         past_ids = []

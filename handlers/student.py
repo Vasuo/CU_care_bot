@@ -84,6 +84,8 @@ async def notify(adapter, ports, messenger_id, student_id, booking_id, text):
 
 def query_filters(data):
     filters = {}
+    # Запись к наставнику отключена в v1: без явного типа ищем только психолога.
+    filters.setdefault("specialist_type", "psychologist")
     if data.get("type", "all") != "all":
         filters["specialist_type"] = data["type"]
     if data.get("specialist", "all") != "all":
@@ -222,7 +224,9 @@ def create_router(ports=None):
         await state.clear()
         await state.set_state(student.test)
         try:
-            # ЗАГЛУШКА зависимости Кирилла: настоящий TestService пишет владелец.
+            # Тест-опрос отменён заказчиком; TestService не реализуется.
+            # Путь сохранён как точка расширения: порт поднимет NotImplementedError,
+            # UI сразу показывает «Пропустить» и фильтры.
             result = ports.start_test(uid(event))
         except NotImplementedError:
             await show_question(event, state)
@@ -282,7 +286,8 @@ def create_router(ports=None):
         elif parts == ["filter", "back"]:
             await state.update_data(visible_slots=[], queue_slots=[])
         elif len(parts) == 3 and (
-            (parts[1] == "type" and parts[2] in {"all", "mentor", "psychologist"}) or
+            # Запись к наставнику отключена в v1: кнопки mentor/all убраны (см. keyboards).
+            (parts[1] == "type" and parts[2] in {"psychologist"}) or
             (parts[1] == "time" and parts[2] in {"all", "next_month"}) or
             (parts[1] == "specialist" and (parts[2] == "all" or parts[2].isdigit()))):
             if parts[1] == "specialist" and parts[2] != "all":

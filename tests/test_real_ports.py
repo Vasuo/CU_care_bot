@@ -45,7 +45,7 @@ class RealPorts(unittest.IsolatedAsyncioTestCase):
         self.admin = self.users.create("2", "admin", "Admin")
         self.specialist_user = self.users.create("3", "specialist", "Mentor Name")
         self.specialists = SpecialistRepository(self.path)
-        self.sid = self.specialists.create(self.specialist_user, "mentor")
+        self.sid = self.specialists.create(self.specialist_user, "psychologist")
         self.slots = RepoSlots(self.path)
         self.bookings = RepoBookings(self.path)
         self.ui = UIRepository(self.path)
@@ -145,10 +145,10 @@ class RealPorts(unittest.IsolatedAsyncioTestCase):
         self.slot(2, "closed")
         self.slot(3)
         self.slot(4, "booked")
-        filters = {"specialist_type": "mentor", "specialist_id": self.sid,
+        filters = {"specialist_type": "psychologist", "specialist_id": self.sid,
                    "from_at": "2035-12-01T12:00:00+03:00", "to_at": "2035-12-01T13:00:00+03:00"}
         self.assertEqual([r["id"] for r in self.ports.queue_candidates(filters)], [expected])
-        self.assertEqual(self.ports.queue_candidates({**filters, "specialist_type": "psychologist"}), [])
+        self.assertEqual(self.ports.queue_candidates({**filters, "specialist_type": "mentor"}), [])
         self.assertEqual(self.ports.queue_candidates({**filters, "specialist_id": self.sid+100}), [])
 
     async def test_specialist_crud_and_foreign_slot(self):

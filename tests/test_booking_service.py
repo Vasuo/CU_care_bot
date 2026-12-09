@@ -134,6 +134,14 @@ class FakeRepoBookings(RepoBookings):
             (deadline.isoformat(),),
         )
 
+    def list_unconfirmed_starting_before(self, cutoff):
+        cutoff = cutoff.isoformat() if hasattr(cutoff, "isoformat") else str(cutoff)
+        return self._db.fetchall(
+            "SELECT b.* FROM bookings b JOIN slots s ON s.id=b.slot_id "
+            "WHERE b.status='booked' AND s.start_at <= ? ORDER BY s.start_at, b.id",
+            (cutoff,),
+        )
+
 
 def _setup():
     db = Database(":memory:")
@@ -219,7 +227,9 @@ class BookingServiceTests(unittest.TestCase):
     def test_expire_unconfirmed(self):
         _, _, _ = self._svc()
         BookingService.book(1, 1)
-        deadline = datetime.now(timezone.utc) + timedelta(days=1)
+        # Выборка по времени слота: слот фикстуры начинается через 3 дня,
+        # поэтому дедлайн должен покрыть его (CONFIRM_WINDOW от «сейчас»).
+        deadline = datetime.now(timezone.utc) + timedelta(days=4)
         touched = BookingService.expire_unconfirmed(deadline)
         self.assertEqual(touched, [1])
 
