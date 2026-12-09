@@ -12,8 +12,9 @@ class StudentPorts:
     def start_test(self, user_id):
         """ЗАГЛУШКА Кирилла: запуск TestService, без расчётов в handler.
 
-        Локальное ожидание UI (ещё не контракт): Result(OK, {test_id,
-        question: {id, text, options: [str, ...]}}) либо RECOMMENDATION.
+        Отменено заказчиком. Путь сохранён как точка расширения: контракт не
+        изменился — Result(OK, {test_id, question: {id, text, options: [str, ...]}})
+        либо RECOMMENDATION; достаточно передать test_service в конструктор.
         """
         service = getattr(self, "test_service", None)
         if service is None:
