@@ -185,6 +185,16 @@ class RepoSlots:
                 "WHERE id=? AND status IN ('free','booked')", (slot_id,))
             return cur.rowcount == 1
 
+    def list_starting_before(self, cutoff: Any) -> list[dict]:
+        """Свободные и занятые слоты, начинающиеся до cutoff (scheduler close_before_hour)."""
+        with connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM slots WHERE status IN ('free','booked') AND start_at <= ? "
+                "ORDER BY start_at, id",
+                (str(cutoff),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def get(self, slot_id: int) -> dict | None:
         with connection(self.db_path) as conn:
             row = conn.execute("SELECT * FROM slots WHERE id=?", (slot_id,)).fetchone()

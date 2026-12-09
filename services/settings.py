@@ -49,6 +49,7 @@ class Settings:
     OFFER_TIMEOUT_MIN: int
     REMIND_HOUR: int
     CLOSE_BEFORE_MIN: int
+    CONFIRM_WINDOW_MIN: int
     LOG_LEVEL: str
     MESSENGER: MESSENGER_TYPE
     CORP_URL: str = ""
@@ -75,6 +76,7 @@ def _build() -> Settings:
         OFFER_TIMEOUT_MIN=_parse_int("OFFER_TIMEOUT_MIN", 30),
         REMIND_HOUR=_parse_int("REMIND_HOUR", 10),
         CLOSE_BEFORE_MIN=_parse_int("CLOSE_BEFORE_MIN", 60),
+        CONFIRM_WINDOW_MIN=_parse_int("CONFIRM_WINDOW_MIN", 120),
         LOG_LEVEL=os.environ.get("LOG_LEVEL", "INFO").upper(),
         MESSENGER=messenger,
         CORP_URL=os.environ.get("CORP_URL", "").strip(),
@@ -92,6 +94,7 @@ ADMIN_SEED_IDS = settings.ADMIN_SEED_IDS
 OFFER_TIMEOUT_MIN = settings.OFFER_TIMEOUT_MIN
 REMIND_HOUR = settings.REMIND_HOUR
 CLOSE_BEFORE_MIN = settings.CLOSE_BEFORE_MIN
+CONFIRM_WINDOW_MIN = settings.CONFIRM_WINDOW_MIN
 LOG_LEVEL = settings.LOG_LEVEL
 MESSENGER = settings.MESSENGER
 DATABASE_URL = settings.DATABASE_URL
