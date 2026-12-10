@@ -112,11 +112,39 @@ False означает «Нет», таймаут или неуспешную д
 
 ## Проверка
 
-Запуск: `python -B run_tests.py -v`. test_corporate_http использует настоящий
+Запуск автотестов: `python -B run_tests.py -v`. `test_corporate_http` использует настоящий
 локальный aiohttp-сервер: send/edit, ошибки, webhook, повторные события,
 подтверждения Yes/No, чужой пользователь, таймаут, закрытие, polling и Dispatcher.
+
+Для ручного локального smoke без внешнего шлюза используйте `scripts/corp_mock.py`:
+
+```sh
+python scripts/corp_mock.py --port 8099 --user-id 5232862031 --text "/start" --token test
+```
 
 На реальном стенде отдельно проверить регистрацию/права, HTTPS/маршрутизацию,
 сопоставление пользователя, /start, кнопки, редактирование, Да/Нет, перезапуск
 и доставку после сетевых сбоев. Доступов к стенду в текущем сеансе нет:
-полная готовность корпоративной интеграции и smoke не подтверждены.
+полная готовность корпоративной интеграции и live smoke не подтверждены.
+
+## Ориентир для нативного адаптера Time (`time-messenger.ru`)
+
+Если целевой платформой выбран корпоративный мессенджер **Time** (Т-Банк, архитектура
+на базе Mattermost, API v4 — `https://time-messenger.ru/documentation/`), для него
+потребуется отдельный адаптер (`CORP_PROTOCOL=time`) в `create_adapter()` (`bot/main.py`):
+
+- **Авторизация:** Bot Account из раздела «Интеграции» → «Учетные записи ботов»,
+  заголовок `Authorization: Bearer <BOT_TOKEN>`.
+- **Входящие сообщения:** WebSocket `wss://<host>/api/v4/websocket`
+  (`action: "authentication_challenge"` → события `event: "posted"` с `data.post`
+  и `channel_type: "D"` для личных чатов).
+- **Интерактивные кнопки:** `props.attachments[].actions[]` в `POST /api/v4/posts`;
+  нажатия приходят отдельным HTTP POST (`PostActionIntegrationRequest`) на `integration.url`,
+  ответ `PostActionIntegrationResponse` поддерживает `update` и `ephemeral_text`.
+- **Исходящие операции:** `POST /api/v4/channels/direct` (получить DM `channel_id`),
+  `POST /api/v4/posts` (отправка), `PUT /api/v4/posts/{post_id}/patch` (редактирование и
+  снятие кнопок), `POST /api/v4/files` и `GET /api/v4/files/{file_id}` (CSV-файлы).
+- **Ключевое отличие от текущего контракта:** в Time `user_id`, `channel_id` и `post_id` —
+  26-символьные строки, тогда как `db/repo_users.py` и `aiogram` сейчас используют `int`
+  для `messenger_id`. Перед реализацией `TimeAdapter` необходимо согласовать хранение
+  и сопоставление строковых ID с владельцем бэкенда.

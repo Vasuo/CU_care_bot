@@ -17,6 +17,8 @@ uploads/
 reports/
 backups/
 .pytest_cache/
+tests/
+docs/
 *.tar.gz
 *.zip
 *.log

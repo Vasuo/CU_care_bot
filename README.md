@@ -36,8 +36,16 @@ python -m scripts.seed_demo
 python -B run_tests.py -v
 ```
 
-Набор проверяет UI, сервисы, репозитории, scheduler и интеграцию `offer_next` на реальном SQLite.
-CI: `.github/workflows/tests.yml`.
+Набор включает **194 теста** (после слияния scheduler и корпоративного транспорта; ранее 98 → 184) и проверяет UI, сервисы, репозитории, 5 задач scheduler, корпоративный HTTP-шлюз, нативный протокол Битрикс24 и интеграцию `offer_next` на реальном SQLite.
+CI: `.github/workflows/tests.yml` (последний прогон на `main` — `success`).
+
+Локальный smoke корпоративного режима (без реального стенда):
+
+```cmd
+python scripts/corp_mock.py --port 8099 --user-id 5232862031 --text "/start" --token test
+```
+
+В другом терминале запустить `app.py` с `MESSENGER=corporate`, `CORP_URL=http://127.0.0.1:8099`, `CORP_TOKEN=test`, `CORP_UPDATE_MODE=poll` и подготовленной БД (`scripts/seed_demo.py`). Подробности — в [docs/SMOKE.md](docs/SMOKE.md).
 
 ## Структура
 
@@ -65,21 +73,28 @@ CI: `.github/workflows/tests.yml`.
 
 - Схема БД: 9 таблиц + 5 индексов, `CHECK`, `created_at/updated_at`.
 - Репозитории, `seed_admin`, `init_db`.
-- Сервисы: `UserService`, `BookingService`, `SlotService` (включая async `close` с каскадом и уведомлениями), `WaitlistService` (включая атомарный `offer_next` с `BEGIN IMMEDIATE`).
+- Сервисы: `UserService`, атомарный `BookingService` (бронирование слота и вставка записи в одной транзакции, идемпотентная отмена), `SlotService` (включая async `close` с каскадом и уведомлениями), `WaitlistService` (атомарный `offer_next` с `BEGIN IMMEDIATE`).
+- 5 реальных задач scheduler (`services/scheduler_service.py`): `remind_day_before`, `expire_unconfirmed`, `offer_timeout`, `close_before_hour`, `cleanup_offers` с маппингом `users.id -> messenger_id` и идемпотентностью.
 - Handlers всех ролей, FSM, `guard` + `ACTION_ROLES`, middleware сериализации и восстановления сессии.
-- Адаптеры: `TelegramAdapter` и HTTP-транспорт `CorporateAdapter`; мост Dispatcher — в `bot/corporate_runtime.py`. Корпоративный стенд требует отдельного smoke.
-- Scheduler-каркас (`services/scheduler_service.py`) — задачи пока логи-заглушки.
-- Демо-сид `scripts/seed_demo.py`.
-- Рабочие UI-порты: история записей, сохранение `notified`, очередь с позициями и кандидатами, профиль и слоты специалиста, импорт CSV и четыре отчёта.
-- Интеграционные тесты `test_real_ports.py`: Dispatcher, реальные порты, сервисы и временный SQLite; подменён только HTTP Telegram.
+- Рабочие UI-порты (`ConnectedStudentPorts`, `ConnectedStaffPorts`, `db/repo_ui.py`): история записей, сохранение `notified`, очередь с позициями и кандидатами, профиль и слоты специалиста, импорт CSV, 4 отчёта, `/admins`.
+- Корпоративный транспорт: общий HTTP-шлюз (`CORP_PROTOCOL=gateway`) и нативный Битрикс24 `imbot.v2` (`CORP_PROTOCOL=bitrix_bot`), режимы `CORP_UPDATE_MODE=poll|webhook`, мост Dispatcher в `bot/corporate_runtime.py`, локальный mock-шлюз `scripts/corp_mock.py`.
+- Демо-сид `scripts/seed_demo.py` и резервное копирование `scripts/backup_db.py`.
+- 194 автотеста (`run_tests.py -v`), включая интеграционные тесты на реальных портах и временной SQLite.
 
-## Что осталось (P1/P2)
+## Что осталось
 
-- **Реальные задачи scheduler** (`remind_day_before`, `expire_unconfirmed`, `offer_timeout`, `close_before_hour`).
-- **`TestService` Кирилла** отсутствует. Зависимость можно передать через `_init_services(adapter, test_service=...)`; пока доступен явный пропуск.
-- Готовый провайдер `/admins` Ивана подключён. После обновлений команды отмена освобождает слот; переход к офферу проверяется интеграционным тестом через явный `WaitlistService.offer_next`.
-- **`SlotService.init`** не принимает `adapter` — уведомления при `close` в проде пока не уходят (P1, B6).
-- Рефакторинг: `core/lists.py` импортирует `db.*`; два стиля БД; синглтоны вместо DI; дубли `render`; `ACTION_ROLES["menu:queue"]` семантически неверен; ленивый импорт `WaitlistService` в `SlotService.close`.
+- **Живой корпоративный стенд не проверен:** регистрация приложения/бота, получение токенов/прав и live smoke на реальном портале (Битрикс24 или корпоративном мессенджере **Time**).
+- **Тест-опрос отменён заказчиком** в v1 — в UI оставлена явная заглушка с кнопкой пропуска; точка DI (`test_service`) сохранена на будущее.
+- **Переход на нативный Time API v4 (`time-messenger.ru`):** при получении токена и формата `messenger_id` от бэкенда можно добавить отдельный адаптер (`CORP_PROTOCOL=time`) на базе `/api/v4/websocket`, `/api/v4/posts`, `/api/v4/files` и `PostActionIntegrationRequest` (см. [docs/CORPORATE_ADAPTER.md](docs/CORPORATE_ADAPTER.md)).
+- **Ручной smoke в живом Telegram и проверка Docker на хосте с Docker Engine** (см. чеклист в [docs/SMOKE.md](docs/SMOKE.md)).
+
+## Ограничения v1
+
+- **Только психолог:** в v1 запись к наставникам отключена, доступна запись только к психологу.
+- **Файлы в корпоративном режиме не поддерживаются:** отправка CSV-отчётов и загрузка CSV-списков работают только в Telegram.
+- **Только личные чаты:** групповые чаты в корпоративном транспорте отклоняются.
+- **Реальные ID сообщений в `gateway`-режиме:** `send_message` возвращает `bool`, настоящий `message_id` шлюз не отдаёт (в `bitrix_bot` реальный ID поддерживается).
+- **Один вуз и `MemoryStorage`:** FSM хранится в памяти процесса (при рестарте сессия сбрасывается с уведомлением «сессия прервана, начните заново»).
 
 ## Контракты сервисов для UI
 
@@ -115,31 +130,24 @@ HTTP-сервером; живой корпоративный стенд этим
 ## Docker Compose
 
 Требуются Docker Engine с Compose v2 и заполненный `.env` рядом с `compose.yaml`.
-Compose передаёт его в окружение; сам Python-приложение `.env` не загружает.
+Compose передаёт его в окружение через `env_file: .env`; само Python-приложение `.env` не загружает.
 Для запуска без Docker переменные нужно экспортировать в оболочке.
 
 ```sh
 cp .env.example .env
 # Укажите реальный BOT_TOKEN и ADMIN_SEED_IDS в .env.
-docker compose up -d --build
-docker compose logs --tail=100 bot
+docker compose build
+docker compose --profile demo run --rm seed_demo
+docker compose up -d
+docker compose logs --tail=50 bot
 ```
 
-База, отчёты и архивы импорта сохраняются в томе `bot_data`.
-В контейнере `DB_PATH` всегда `/app/data/bot.db`, независимо от значения в `.env`.
-Образ работает от пользователя без root; секреты, локальные инструкции и БД исключены из build context.
-
-Демо-данные добавлять только в тестовое окружение: ID демонстрационных пользователей
-не совпадают с настоящими Telegram ID. Для первичной подготовки тестового стенда:
-
-```sh
-docker compose --profile demo run --rm --build seed_demo
-docker compose up -d --build
-```
-
-Повторный запуск `seed_demo` в тот же день не дублирует данные. Команда `down` сохраняет
-том; `down -v` удаляет данные. Фактическая сборка и запуск требуют отдельной проверки
-на машине с Docker; эти команды не означают, что стенд уже проверен.
+- Контейнер работает от непривилегированного пользователя `bot` (uid `10001`), не `root`.
+- База, отчёты и архивы импорта сохраняются в именованном томе `bot_data`, в контейнере `DB_PATH=/app/data/bot.db`.
+- В build context (`.dockerignore`) исключены `.env`, `*.db`, `tests/`, `docs/`, секреты и локальные архивы.
+- Профиль `demo` (`seed_demo`) добавлять только в тестовое окружение; повторный запуск идемпотентен.
+- `docker compose down` сохраняет том `bot_data`; `docker compose down -v` удаляет том с данными.
+- *Примечание:* Compose v2 использует `compose.yaml` по умолчанию (рядом в репозитории сохраняется legacy `docker-compose.yml`). Фактическая сборка и запуск требуют проверки на машине с Docker.
 
 ## Деплой (VPS, Ubuntu)
 
