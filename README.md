@@ -1,7 +1,9 @@
 # CU care bot — Telegram-бот записи к специалистам
 
-Корпоративный режим Битрикс24: [подключение](docs/corporate.md) и
-[API-контракт](docs/corporate_api.md).
+Корпоративный режим:
+- **Time (`time-messenger.ru`, API v4):** [подключение и настройка](docs/time.md).
+- **Битрикс24 (`imbot.v2`):** [подключение](docs/corporate.md) и [API-контракт](docs/corporate_api.md).
+- **Общий HTTP-шлюз (`gateway`):** [контракт](docs/CORPORATE_ADAPTER.md).
 
 Прототип: запись студентов к наставникам и психологам через Telegram-бота.
 Python 3.11+, aiogram 3.x, SQLite (WAL), unittest.
@@ -36,7 +38,7 @@ python -m scripts.seed_demo
 python -B run_tests.py -v
 ```
 
-Набор включает **194 теста** (после слияния scheduler и корпоративного транспорта; ранее 98 → 184) и проверяет UI, сервисы, репозитории, 5 задач scheduler, корпоративный HTTP-шлюз, нативный протокол Битрикс24 и интеграцию `offer_next` на реальном SQLite.
+Набор включает **200 тестов** (после добавления нативного адаптера Time; ранее 98 → 184 → 194) и проверяет UI, сервисы, репозитории, 5 задач scheduler, корпоративный HTTP-шлюз, нативный протокол Битрикс24, нативный адаптер Time API v4 и интеграцию `offer_next` на реальном SQLite.
 CI: `.github/workflows/tests.yml` (последний прогон на `main` — `success`).
 
 Локальный smoke корпоративного режима (без реального стенда):
@@ -77,23 +79,22 @@ python scripts/corp_mock.py --port 8099 --user-id 5232862031 --text "/start" --t
 - 5 реальных задач scheduler (`services/scheduler_service.py`): `remind_day_before`, `expire_unconfirmed`, `offer_timeout`, `close_before_hour`, `cleanup_offers` с маппингом `users.id -> messenger_id` и идемпотентностью.
 - Handlers всех ролей, FSM, `guard` + `ACTION_ROLES`, middleware сериализации и восстановления сессии.
 - Рабочие UI-порты (`ConnectedStudentPorts`, `ConnectedStaffPorts`, `db/repo_ui.py`): история записей, сохранение `notified`, очередь с позициями и кандидатами, профиль и слоты специалиста, импорт CSV, 4 отчёта, `/admins`.
-- Корпоративный транспорт: общий HTTP-шлюз (`CORP_PROTOCOL=gateway`) и нативный Битрикс24 `imbot.v2` (`CORP_PROTOCOL=bitrix_bot`), режимы `CORP_UPDATE_MODE=poll|webhook`, мост Dispatcher в `bot/corporate_runtime.py`, локальный mock-шлюз `scripts/corp_mock.py`.
+- Корпоративный транспорт: нативный адаптер **Time API v4** (`CORP_PROTOCOL=time`, WebSocket `/api/v4/websocket` + webhook кнопок `/time/action` + REST `/api/v4/posts`, `/api/v4/files`), общий HTTP-шлюз (`CORP_PROTOCOL=gateway`) и Битрикс24 `imbot.v2` (`CORP_PROTOCOL=bitrix_bot`), мост Dispatcher в `bot/corporate_runtime.py`, локальный mock-шлюз `scripts/corp_mock.py`.
 - Демо-сид `scripts/seed_demo.py` и резервное копирование `scripts/backup_db.py`.
-- 194 автотеста (`run_tests.py -v`), включая интеграционные тесты на реальных портах и временной SQLite.
+- 200 автотестов (`run_tests.py -v`), включая интеграционные тесты на реальных портах и временной SQLite.
 
 ## Что осталось
 
-- **Живой корпоративный стенд не проверен:** регистрация приложения/бота, получение токенов/прав и live smoke на реальном портале (Битрикс24 или корпоративном мессенджере **Time**).
+- **Живой корпоративный стенд не проверен:** регистрация бота, получение токена и live smoke на реальном инстансе **Time** (или Битрикс24).
 - **Тест-опрос отменён заказчиком** в v1 — в UI оставлена явная заглушка с кнопкой пропуска; точка DI (`test_service`) сохранена на будущее.
-- **Переход на нативный Time API v4 (`time-messenger.ru`):** при получении токена и формата `messenger_id` от бэкенда можно добавить отдельный адаптер (`CORP_PROTOCOL=time`) на базе `/api/v4/websocket`, `/api/v4/posts`, `/api/v4/files` и `PostActionIntegrationRequest` (см. [docs/CORPORATE_ADAPTER.md](docs/CORPORATE_ADAPTER.md)).
 - **Ручной smoke в живом Telegram и проверка Docker на хосте с Docker Engine** (см. чеклист в [docs/SMOKE.md](docs/SMOKE.md)).
 
 ## Ограничения v1
 
 - **Только психолог:** в v1 запись к наставникам отключена, доступна запись только к психологу.
-- **Файлы в корпоративном режиме не поддерживаются:** отправка CSV-отчётов и загрузка CSV-списков работают только в Telegram.
-- **Только личные чаты:** групповые чаты в корпоративном транспорте отклоняются.
-- **Реальные ID сообщений в `gateway`-режиме:** `send_message` возвращает `bool`, настоящий `message_id` шлюз не отдаёт (в `bitrix_bot` реальный ID поддерживается).
+- **Файлы в корпоративном режиме:** отправка CSV-отчётов поддерживается в Telegram и в нативном адаптере **Time** (`/api/v4/files`); в режимах `gateway` и `bitrix_bot` файлы не отправляются.
+- **Только личные чаты:** групповые чаты и каналы в корпоративном транспорте отклоняются.
+- **Реальные ID сообщений в `gateway`-режиме:** `send_message` возвращает `bool`, настоящий `message_id` шлюз не отдаёт (в `time` и `bitrix_bot` реальные ID сообщений и снятие кнопок поддерживаются).
 - **Один вуз и `MemoryStorage`:** FSM хранится в памяти процесса (при рестарте сессия сбрасывается с уведомлением «сессия прервана, начните заново»).
 
 ## Контракты сервисов для UI

@@ -11,7 +11,14 @@ from datetime import datetime, timezone
 
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import SendMessage, EditMessageText, EditMessageReplyMarkup, AnswerCallbackQuery, GetMe
+from aiogram.methods import (
+    SendMessage,
+    SendDocument,
+    EditMessageText,
+    EditMessageReplyMarkup,
+    AnswerCallbackQuery,
+    GetMe,
+)
 from aiogram.types import Message, Chat, User, Update, CallbackQuery
 
 logger = logging.getLogger(__name__)
@@ -61,6 +68,20 @@ class CorporateSession(BaseSession):
                 raise NotImplementedError("Only removing markup is supported")
             await self.adapter.clear_buttons(method.chat_id, method.message_id)
             return True
+        if isinstance(method, SendDocument) and callable(getattr(self.adapter, "send_document", None)):
+            doc = method.document
+            filename = getattr(doc, "filename", None) or "file.csv"
+            if hasattr(doc, "data"):
+                content = bytes(doc.data)
+            elif hasattr(doc, "path"):
+                from pathlib import Path
+                content = Path(doc.path).read_bytes()
+            else:
+                raise NotImplementedError("Unsupported document input type")
+            post_id = await self.adapter.send_document(method.chat_id, filename, content, method.caption or "")
+            if not post_id:
+                raise OSError("Corporate document delivery failed")
+            return message(method.chat_id, post_id, method.caption)
         if isinstance(method, (SendMessage, EditMessageText)):
             keyboard = method.reply_markup
             if keyboard is not None:
@@ -97,7 +118,10 @@ async def run_corporate(dp, adapter, *, stop=None, poll_interval=1):
 
     try:
         webhook_app = getattr(adapter, "webhook_app", None)
-        if webhook_app and getattr(adapter, "update_mode", None) == "webhook":
+        if webhook_app and (
+            getattr(adapter, "update_mode", None) == "webhook"
+            or getattr(adapter, "needs_webhook_server", False)
+        ):
             from aiohttp import web
             runner = web.AppRunner(webhook_app())
             await runner.setup()
