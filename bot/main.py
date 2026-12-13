@@ -20,6 +20,7 @@ def create_adapter():
     if settings.MESSENGER == "corporate":
         adapter_type = CorporateAdapter
         protocol = os.environ.get("CORP_PROTOCOL", "gateway")
+        default_mode = "ws" if protocol == "time" else "poll"
         extra = {}
         if protocol == "bitrix_bot":
             from messenger.bitrix_adapter import BitrixAdapter
@@ -27,11 +28,20 @@ def create_adapter():
             extra = {"bot_id": int(os.environ.get("CORP_BOT_ID", "0")),
                      "bot_token": os.environ.get("CORP_BOT_TOKEN", ""),
                      "command": os.environ.get("CORP_COMMAND", "cu_action")}
+        elif protocol == "time":
+            from messenger.time_adapter import TimeAdapter
+            adapter_type = TimeAdapter
+            host = os.environ.get("CORP_LISTEN_HOST", "127.0.0.1")
+            port = os.environ.get("CORP_LISTEN_PORT", "8081")
+            extra = {
+                "action_url": os.environ.get("TIME_ACTION_URL", f"http://{host}:{port}/time/action"),
+                "bot_user_id": os.environ.get("TIME_BOT_USER_ID", ""),
+            }
         elif protocol != "gateway":
-            raise ValueError("CORP_PROTOCOL must be gateway or bitrix_bot")
+            raise ValueError("CORP_PROTOCOL must be gateway, bitrix_bot, or time")
         return adapter_type(corp_url=settings.CORP_URL or os.environ.get("CORP_URL", ""),
                                 corp_token=settings.CORP_TOKEN or os.environ.get("CORP_TOKEN", ""),
-                                update_mode=os.environ.get("CORP_UPDATE_MODE", "poll"),
+                                update_mode=os.environ.get("CORP_UPDATE_MODE", default_mode),
                                 webhook_token=os.environ.get("CORP_WEBHOOK_TOKEN", ""), **extra)
     if settings.MESSENGER != "telegram":
         raise ValueError(f"Неизвестный MESSENGER: {settings.MESSENGER}")
