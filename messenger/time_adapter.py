@@ -366,7 +366,15 @@ class TimeAdapter(CorporateAdapter):
             raise web.HTTPBadRequest()
         entry = self._tickets.get(ticket)
         if entry is None:
-            return web.json_response({"ephemeral_text": "Кнопка устарела. Откройте меню заново."})
+            # Нажатие на кнопку старой панели: вместо предупреждения
+            # отправляем /menu, чтобы пользователь сразу увидел актуальный экран.
+            uid_stale = self.register_user(str(raw_user))
+            try:
+                self._events.put_nowait(NormalizedUpdate(
+                    user_id=uid_stale, text="/menu", message_id=None, chat_id=uid_stale))
+            except asyncio.QueueFull:
+                pass
+            return web.json_response({"ephemeral_text": "Обновляю меню…"})
         uid = self.register_user(str(raw_user))
         if body.get("channel_id"):
             self._dm_channels[str(raw_user)] = str(body["channel_id"])
