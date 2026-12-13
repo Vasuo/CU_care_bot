@@ -447,6 +447,15 @@ class TimeAdapter(CorporateAdapter):
             chat_id=uid,
         )
 
+    async def _get_session(self):
+        """Сессия без общего total-таймаута: он обрывает WebSocket."""
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession(
+                headers={"Authorization": f"Bearer {self.corp_token}"},
+                timeout=aiohttp.ClientTimeout(total=None, connect=10, sock_connect=10),
+            )
+        return self._session
+
     async def _ws_loop(self) -> None:
         while not self._ws_closing:
             try:
@@ -488,11 +497,78 @@ class TimeAdapter(CorporateAdapter):
                     logger.exception("Unexpected Time WebSocket error")
                     await asyncio.sleep(self.ws_reconnect_delay)
 
+    async def _poll_loop(self) -> None:
+        """REST-поллинг личных сообщений.
+
+        WS в этом инстансе не присылает posted боту, а /users/{id}/channels
+        отдаёт 401. Поэтому DM открываем сами через /channels/direct и читаем
+        /channels/{id}/posts?since=... по списку из TIME_POLL_USERS.
+        """
+        import os as _os
+        import time as _time
+        await self.ensure_bot_user_id()
+        since_map = getattr(self, "_poll_since", None)
+        if since_map is None:
+            since_map = self._poll_since = {}
+        floor = int(_time.time() * 1000)
+        users = [x.strip() for x in _os.environ.get("TIME_POLL_USERS", "").split(",") if x.strip()]
+        logger.info("Time poll: %d users configured", len(users))
+        while not self._ws_closing:
+            try:
+                for raw_user in users:
+                    if raw_user not in self._dm_channels:
+                        ch = await self._request("POST", "/channels/direct",
+                                                 json_body=[self.bot_user_id, raw_user])
+                        if isinstance(ch, dict) and ch.get("id"):
+                            self._dm_channels[raw_user] = str(ch["id"])
+                            logger.info("Time poll: DM %s -> %s", raw_user[:8], ch["id"])
+                        else:
+                            logger.warning("Time poll: cannot open DM for %s", raw_user[:8])
+                for raw_user, cid in list(self._dm_channels.items()):
+                    since = since_map.get(cid, floor)
+                    data = await self._request("GET", f"/channels/{cid}/posts?since={since}&per_page=50")
+                    posts = (data or {}).get("posts") or {}
+                    for pid, post in posts.items():
+                        if pid in self._seen or post.get("user_id") == self.bot_user_id:
+                            continue
+                        self._seen[pid] = True
+                        ts = int(post.get("create_at") or 0)
+                        if ts >= since_map.get(cid, 0):
+                            since_map[cid] = ts + 1
+                        raw = str(post.get("user_id") or "")
+                        text = post.get("message")
+                        if not raw or not isinstance(text, str) or not text.strip():
+                            continue
+                        uid = self.register_user(raw)
+                        mid = self._register_post(pid, uid)
+                        logger.info("Time poll: event from %s: %r", raw[:8], text[:40])
+                        try:
+                            self._events.put_nowait(NormalizedUpdate(
+                                user_id=uid, text=text, callback_data=None,
+                                message_id=mid, chat_id=uid))
+                        except asyncio.QueueFull:
+                            logger.warning("Time poll: queue full")
+                    while len(self._seen) > 4096:
+                        self._seen.popitem(last=False)
+                await asyncio.sleep(2)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Time poll failed")
+                await asyncio.sleep(3)
+
     def _ensure_ws_started(self) -> None:
-        if self.update_mode != "ws" or self._ws_closing:
+        if self._ws_closing:
             return
         if self._ws_task is None or self._ws_task.done():
-            self._ws_task = asyncio.create_task(self._ws_loop(), name="cunitar.time.ws")
+            import os as _os
+            if _os.environ.get("TIME_POLL_USERS", "").strip():
+                # Инстанс без WS-событий боту: приём через REST-поллинг.
+                self._ws_task = asyncio.create_task(
+                    self._poll_loop(), name="cunitar.time.poll")
+            else:
+                self._ws_task = asyncio.create_task(
+                    self._ws_loop(), name="cunitar.time.ws")
 
     async def get_update(self) -> NormalizedUpdate | None:
         self._ensure_ws_started()
