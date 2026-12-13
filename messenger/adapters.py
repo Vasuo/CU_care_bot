@@ -27,6 +27,9 @@ class NormalizedUpdate:
     callback_data: str | None = None
     message_id: int | None = None
     chat_id: int | None = None
+    document: bytes | None = None
+    document_name: str | None = None
+    document_id: str | None = None
 
 
 class MessengerAdapter(abc.ABC):

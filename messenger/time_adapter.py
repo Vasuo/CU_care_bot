@@ -545,15 +545,28 @@ class TimeAdapter(CorporateAdapter):
                             since_map[cid] = ts + 1
                         raw = str(post.get("user_id") or "")
                         text = post.get("message")
-                        if not raw or not isinstance(text, str) or not text.strip():
+                        files = post.get("file_ids") or []
+                        if not raw or (not (isinstance(text, str) and text.strip()) and not files):
                             continue
                         uid = self.register_user(raw)
                         mid = self._register_post(pid, uid)
-                        logger.info("Time poll: event from %s: %r", raw[:8], text[:40])
+                        doc, doc_name, doc_id = None, None, None
+                        if files:
+                            doc_id = str(files[0])
+                            info = await self._request("GET", f"/files/{doc_id}/info")
+                            doc_name = (info or {}).get("name") or "upload.csv"
+                            try:
+                                doc = await self.download_file(doc_id)
+                            except Exception:
+                                logger.exception("Time poll: file download failed")
+                                doc, doc_name, doc_id = None, None, None
+                        logger.info("Time poll: event from %s: text=%r file=%r",
+                                    raw[:8], (text or "")[:40], doc_name)
                         try:
                             self._events.put_nowait(NormalizedUpdate(
-                                user_id=uid, text=text, callback_data=None,
-                                message_id=mid, chat_id=uid))
+                                user_id=uid, text=text or None, callback_data=None,
+                                message_id=mid, chat_id=uid,
+                                document=doc, document_name=doc_name, document_id=doc_id))
                         except asyncio.QueueFull:
                             logger.warning("Time poll: queue full")
                     while len(self._seen) > 4096:

@@ -205,8 +205,12 @@ class Scheduler:
         """
         self.register("remind_day_before", 3600,
                       functools.partial(remind_day_before, deps), run_at_startup=False)
-        self.register("expire_unconfirmed", 5 * 60,
-                      functools.partial(expire_unconfirmed, deps), run_at_startup=True)
+        # Подтверждение записи не является обязательным (решение по продукту):
+        # автоотмена неподтверждённых броней включается только явно.
+        import os as _os
+        if _os.environ.get("CONFIRM_REQUIRED", "1") != "0":
+            self.register("expire_unconfirmed", 5 * 60,
+                          functools.partial(expire_unconfirmed, deps), run_at_startup=True)
         self.register("offer_timeout", 5 * 60,
                       functools.partial(offer_timeout, deps), run_at_startup=True)
         self.register("close_before_hour", 5 * 60,

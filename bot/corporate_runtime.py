@@ -19,7 +19,7 @@ from aiogram.methods import (
     AnswerCallbackQuery,
     GetMe,
 )
-from aiogram.types import Message, Chat, User, Update, CallbackQuery
+from aiogram.types import Message, Chat, User, Update, CallbackQuery, Document
 
 logger = logging.getLogger(__name__)
 
@@ -34,11 +34,17 @@ def normalize_for_dispatcher(event, sequence):
     if type(event.user_id) is not int or event.user_id <= 0:
         raise ValueError("Invalid corporate user_id")
     msg = message(event.user_id, event.message_id or sequence, event.text)
+    if event.document is not None:
+        file_key = str(event.document_id or f"doc-{sequence}")
+        msg = msg.model_copy(update={"document": Document(
+            file_id=file_key, file_unique_id=file_key,
+            file_name=event.document_name or "upload.csv",
+            file_size=len(event.document), mime_type="text/csv")})
     if event.callback_data is not None:
         return Update(update_id=sequence, callback_query=CallbackQuery(
             id=str(sequence), from_user=msg.from_user, chat_instance="corporate",
             data=event.callback_data, message=msg))
-    if event.text is not None:
+    if event.text is not None or event.document is not None:
         return Update(update_id=sequence, message=msg)
     raise ValueError("Unsupported corporate update")
 
@@ -54,8 +60,25 @@ class CorporateSession(BaseSession):
     async def close(self):
         pass  # HTTP-сессией владеет CorporateAdapter, закрывается в main.
 
+    async def download(self, file_id, destination=None, timeout=30,
+                       chunk_size=65536, seekable=True):
+        """Загрузка файла из корпоративного мессенджера вместо Telegram API."""
+        getter = getattr(self.adapter, "download_file", None)
+        if not callable(getter):
+            raise NotImplementedError("Corporate file download API not available")
+        content = await getter(str(file_id))
+        if destination is None:
+            from aiogram.types import BufferedInputFile
+            return BufferedInputFile(content, filename=str(file_id))
+        destination.write(content)
+        try:
+            destination.seek(0)
+        except Exception:
+            pass
+        return None
+
     async def stream_content(self, *args, **kwargs):
-        raise NotImplementedError("Corporate file download API not available")
+        raise NotImplementedError("Corporate streaming API not available")
         yield b""  # интерфейс BaseSession требует async generator
 
     async def make_request(self, bot, method, timeout=None):

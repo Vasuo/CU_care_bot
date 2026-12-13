@@ -184,7 +184,13 @@ def create_router(ports=None):
         await state.clear()  # Повторная доставка документа не выполняет импорт второй раз.
         try:
             with UploadBuffer() as buffer:
-                await adapter.bot.download(document.file_id, destination=buffer)
+                # В корпоративном режиме файл забирает сам адаптер;
+                # в Telegram-режиме остаётся путь через aiogram Bot.
+                getter = getattr(adapter, "download_file", None)
+                if callable(getter):
+                    buffer.write(await getter(document.file_id))
+                else:
+                    await adapter.bot.download(document.file_id, destination=buffer)
                 actor = UserService.get_by_messenger_id(message.from_user.id)["id"]
                 # ЗАГЛУШКА владельца импорта: не выбираем формат и не разбираем файл за него.
                 result = ports.import_lists(actor, document.file_name, buffer.getvalue())
