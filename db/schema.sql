@@ -120,3 +120,10 @@ CREATE INDEX IF NOT EXISTS idx_waitlist_slot_status
 -- Защита гонки двойного join: WaitlistService.join ловит IntegrityError и возвращает DUPLICATE.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_waitlist_active
     ON waitlist(slot_id, student_id) WHERE status IN ('waiting', 'offered');
+
+-- Time (Mattermost) keeps 26-character user IDs. The rest of the pipeline uses
+-- positive integers, so this table assigns each Time ID a stable local integer.
+CREATE TABLE IF NOT EXISTS time_ids (
+    time_id TEXT PRIMARY KEY,
+    seq     INTEGER NOT NULL UNIQUE
+);
