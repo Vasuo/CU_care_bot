@@ -258,3 +258,86 @@ class UserExperience(unittest.IsolatedAsyncioTestCase):
         await self.feed(callback=f"booking:new:{past_ids[0]}")
         self.assertEqual(await self.state(1).get_state(), "student:filters")
         self.assertEqual(len(self.ports.list_bookings(self.student)), 3)
+
+    async def test_bulk_rejects_weekdays_missing_in_date_range(self):
+        # 2035-12-01 (суббота) — 2035-12-02 (воскресенье): будней 1..5 нет.
+        await self.feed(2, "/start")
+        await self.feed(2, callback="admin:create_slots")
+        await self.feed(2, callback=f"admin:bulk_specialist:{self.sid}")
+        for value in ("2035-12-01", "2035-12-02", "10:00", "12:00", "60"):
+            await self.feed(2, value)
+        token = (await self.state(2).get_data())["bulk_step_token"]
+        await self.feed(2, callback=f"admin:bulk_days:{token}:weekdays")
+        self.assertIn("нет ни одного из указанных дней недели", self.texts()[-1])
+        self.assertEqual(len((await self.state(2).get_data())["bulk_fields"]), 6)
+
+        await self.feed(2, "1,3")
+        self.assertIn("нет ни одного из указанных дней недели", self.texts()[-1])
+        self.assertEqual(len((await self.state(2).get_data())["bulk_fields"]), 6)
+
+        # Суббота (6) в этом диапазоне есть — переходим к предпросмотру.
+        await self.feed(2, "6")
+        self.assertEqual(len((await self.state(2).get_data())["bulk_fields"]), 7)
+        save_token = (await self.state(2).get_data())["bulk_token"]
+        await self.feed(2, callback=f"admin:bulk_save:{save_token}")
+        self.assertEqual(len(self.staff.list_slots(self.sid)), 2)
+        self.assertIn("Создано: 2 из 2.", self.texts()[-1])
+
+    async def test_bulk_conflict_and_zero_slot_messages_are_clear(self):
+        from messenger.staff_view import render
+        self.assertEqual(render("CONFLICT"), "Пересечение с уже существующим слотом.")
+        self.assertIn("По заданным параметрам не сформировано ни одного слота",
+                      render("bulk_result", {"created": 0, "total": 0}))
+        self.assertEqual(render("bulk_result", {"created": 108, "total": 120}),
+                         "Создано: 108 из 120. Пропущено: 12.")
+
+    async def test_queue_accept_offered_books_slot_and_protects_comment_menu_text(self):
+        from services.waitlist_service import WaitlistService
+        slot = self.slot()
+        other_student = self.users.create(1002, "student", "Other Student")
+        self.assertEqual(BookingService.book(other_student, slot).code, "BOOKED")
+        self.assertEqual(WaitlistService.join(slot, self.student).code, "WAITLIST_JOINED")
+        booking = self.bookings.get_active_by_student(other_student, slot)
+        self.assertEqual(BookingService.cancel(other_student, booking["id"]).code, "OK")
+        self.assertEqual(WaitlistService.offer_next(slot).code, "OK")
+
+        await self.feed(text="/start")
+        await self.feed(callback="menu:queue")
+        self.assertIn(f"queue:accept:{slot}", [b.callback_data for b in self.buttons()])
+        await self.feed(callback=f"queue:accept:{slot}")
+        self.assertEqual(len(self.ports.list_bookings(self.student)), 1)
+        self.assertEqual(self.ports.list_queue(self.student), [])
+
+        # Текст «Записаться» на шаге комментария не должен записывать с таким комментарием.
+        slot2 = self.slot(2)
+        await self.open_slots()
+        await self.feed(callback=f"slot:select:{slot2}")
+        await self.feed(text="Записаться")
+        self.assertEqual(len(self.ports.list_bookings(self.student)), 1)
+
+    async def test_specialist_close_booked_slot_and_reject_past_time(self):
+        slot = self.slot()
+        self.assertEqual(BookingService.book(self.student, slot).code, "BOOKED")
+        await self.feed(3, "/start")
+        await self.feed(3, text="Мои слоты")
+        self.assertIn(f"staff:close:{slot}", [b.callback_data for b in self.buttons()])
+        await self.feed(3, callback=f"staff:close:{slot}")
+        close_cb = next(b.callback_data for b in self.buttons() if b.callback_data.startswith(f"staff:close_yes:{slot}:"))
+        await self.feed(3, callback=close_cb)
+        self.assertEqual(self.slots.get_by_id(slot)["status"], "closed")
+
+        # Прошедшее время отклоняется на форме с явным сообщением.
+        await self.feed(3, callback="staff:create")
+        await self.feed(3, "2020-01-01 10:00")
+        await self.feed(3, "2020-01-01 11:00")
+        self.assertIn("в прошлое", self.texts()[-1])
+        self.assertIsNone((await self.state(3).get_data()).get("draft_start"))
+
+    async def test_bulk_rejects_duration_larger_than_interval(self):
+        await self.feed(2, "/start")
+        await self.feed(2, callback="admin:create_slots")
+        await self.feed(2, callback=f"admin:bulk_specialist:{self.sid}")
+        for value in ("2035-12-03", "2035-12-03", "10:00", "10:30", "60"):
+            await self.feed(2, value)
+        self.assertIn("больше рабочего интервала", self.texts()[-1])
+        self.assertEqual(len((await self.state(2).get_data())["bulk_fields"]), 5)

@@ -19,7 +19,7 @@ from services.results import Codes, Result
 logger = logging.getLogger(__name__)
 
 # Меню не должно попадать в ответы опроса или в комментарий к записи.
-LIST_MENU_TEXTS = {"Мои записи", "Очередь"}
+LIST_MENU_TEXTS = {"Записаться", "Мои записи", "Очередь"}
 
 
 def uid(event):
@@ -218,7 +218,7 @@ def create_router(ports=None):
     async def book(event, state):
         await acknowledge(event)
         if await state.get_state():
-            await reply(event, render("busy"))
+            await reply(event, render("busy"), keyboards.staff_back())
             return
         await retire_prompt(event, state)
         await state.clear()
@@ -435,7 +435,8 @@ def create_router(ports=None):
             return
         await retire_prompt(callback, state)
         await state.set_state(student.filters)
-        await state.set_data({"type": row.get("specialist_type", "all")})
+        stype = row.get("specialist_type", "psychologist")
+        await state.set_data({"type": "psychologist" if stype in {"mentor", "all", None, ""} else stype})
         await show_filters(callback, state)
 
     @router.callback_query(F.data.regexp(r"^booking:cancel_yes:[0-9]+:[0-9a-f]{8}$"))
@@ -538,6 +539,34 @@ def create_router(ports=None):
     async def queue_choices(callback, state):
         await acknowledge(callback)
         await slots(callback, state, queue_page=int(callback.data.split(":")[-1]))
+
+    @router.callback_query(F.data.regexp(r"^queue:accept:[0-9]+$"))
+    async def queue_accept(callback, state, adapter):
+        await acknowledge(callback)
+        if await state.get_state():
+            await stale_notice(callback)
+            return
+        slot_id = int(callback.data.split(":")[-1])
+        student_id = uid(callback)
+        try:
+            rows = ports.list_queue(student_id)
+        except NotImplementedError:
+            await reply(callback, render("unavailable"))
+            return
+        entry = next((r for r in rows if int(r["slot_id"]) == slot_id and r.get("status") == "offered"), None)
+        if entry is None:
+            await stale_notice(callback)
+            return
+        result = BookingService.book(student_id, slot_id)
+        await retire_prompt(callback, state)
+        await state.clear()
+        if result.code == Codes.BOOKED:
+            WaitlistService.accept(int(entry["id"]))
+            await notify(adapter, ports, callback.from_user.id, student_id, result.data["booking_id"],
+                         booking_text(entry, result.data))
+        else:
+            await reply(callback, render(result.code, result.data))
+        await show_queue(callback, state, adapter, edit=True)
 
     @router.callback_query(F.data.regexp(r"^queue:(join|leave):[0-9]+$"))
     async def queue_action(callback, state, adapter):

@@ -92,12 +92,14 @@ def event_action(event, state_name=None, state_data=None):
     if isinstance(event, CallbackQuery) and state_name == "specialist:slot_form" and value.startswith(("staff:date:", "staff:duration:", "staff:save:", "staff:restart")):
         return "slot_create" if (state_data or {}).get("operation") == "create" else "slot_edit"
     for prefix, action in (("admin:report:", "reports"), ("admin:period:", "reports"), ("admin:bulk_", "bulk_create"), ("admin:template", "upload_lists"), ("staff:save:", "slot_edit"), ("staff:restart", "slot_edit"), ("staff:create", "slot_create"), ("staff:edit:", "slot_edit"),
-                           ("staff:delete:", "slot_delete"), ("staff:delete_yes:", "slot_delete"), ("staff:slots", "slot_edit"),
+                           ("staff:delete:", "slot_delete"), ("staff:delete_yes:", "slot_delete"),
+                           ("staff:close:", "slot_close"), ("staff:close_yes:", "slot_close"),
+                           ("staff:slots", "slot_edit"),
                            ("staff:page:", "slot_edit"), ("staff:date:", "slot_edit"), ("staff:duration:", "slot_edit"),
                            ("test:answer:", "test_start"), ("booking:cancel:", "cancel"), ("booking:cancel_yes:", "cancel"), ("booking:retry:", "book"),
                            ("booking:history", "my_bookings"), ("booking:list:", "my_bookings"), ("booking:new:", "book"),
                            ("queue:list:", "queue_leave"), ("queue:choices:", "queue_join"),
-                           ("queue:join:", "queue_join"), ("queue:leave", "queue_leave"),
+                           ("queue:join:", "queue_join"), ("queue:accept:", "queue_join"), ("queue:leave", "queue_leave"),
                            ("filter:", "book"), ("page:", "book"),
                            ("admin:report:", "reports"),
                            ("slot:select:", "book"), ("comment:", "book")):
