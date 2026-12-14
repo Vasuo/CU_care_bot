@@ -53,10 +53,26 @@ def validate_bulk_field(fields, value):
             if step == 4 and parsed <= time.fromisoformat(fields[3]):
                 raise FormInputError("end_error")
         elif step == 5:
-            if not 0 < int(value) <= 1440:
+            minutes = int(value)
+            if not 0 < minutes <= 1440:
                 raise ValueError()
-        elif not value or any(int(day) not in range(1, 8) for day in value.split(",")):
-            raise ValueError()
+            start_t = time.fromisoformat(fields[3])
+            end_t = time.fromisoformat(fields[4])
+            span_min = (end_t.hour * 60 + end_t.minute) - (start_t.hour * 60 + start_t.minute)
+            if minutes > span_min:
+                raise FormInputError("duration_interval_error")
+        else:
+            if not value:
+                raise ValueError()
+            selected = {int(day.strip()) - 1 for day in value.split(",")}
+            if any(day not in range(7) for day in selected):
+                raise ValueError()
+            first = date.fromisoformat(fields[1])
+            last = date.fromisoformat(fields[2])
+            span = (last - first).days + 1
+            available = {(first + timedelta(days=offset)).weekday() for offset in range(min(span, 7))}
+            if not (selected & available):
+                raise FormInputError("weekdays_range_error")
     except FormInputError:
         raise
     except ValueError as exc:
@@ -111,7 +127,10 @@ def create_router(ports=None):
         actor = UserService.get_by_messenger_id(event.from_user.id)["id"]
         rows = ports.list_admins(actor)
         target = event.message if isinstance(event, CallbackQuery) else event
-        await target.answer(render("admins") + "\n" + ("\n".join(render("admin_row", r) for r in rows) or render("empty")))
+        await target.answer(
+            render("admins") + "\n" + ("\n".join(render("admin_row", r) for r in rows) or render("empty")),
+            reply_markup=keyboards.staff_back(),
+        )
 
     @router.callback_query(F.data.in_({"admin:upload", "admin:create_slots"}))
     async def begin(callback, state):
@@ -194,12 +213,12 @@ def create_router(ports=None):
                 actor = UserService.get_by_messenger_id(message.from_user.id)["id"]
                 # ЗАГЛУШКА владельца импорта: не выбираем формат и не разбираем файл за него.
                 result = ports.import_lists(actor, document.file_name, buffer.getvalue())
-            await message.answer(render(result.code, result.data))
+            await message.answer(render(result.code, result.data), reply_markup=keyboards.staff_back())
         except NotImplementedError:
-            await message.answer(render("unavailable"))
+            await message.answer(render("unavailable"), reply_markup=keyboards.staff_back())
         except Exception:
             logger.exception("upload failed")
-            await message.answer(render(Codes.UPLOAD_FAILED))
+            await message.answer(render(Codes.UPLOAD_FAILED), reply_markup=keyboards.staff_back())
 
     @router.message(admin.upload)
     async def wait_file(message):
@@ -236,14 +255,18 @@ def create_router(ports=None):
         await state.clear()
         results = SlotService.bulk_create(template)
         created = sum(r.code == Codes.OK for r in results)
-        await message.answer(render("bulk_result", {"created": created, "total": len(results)}))
         errors = {}
         for result in results:
             if result.code != Codes.OK:
                 errors[result.code] = (errors.get(result.code, (0, result))[0] + 1, result)
+        await message.answer(render("bulk_result", {"created": created, "total": len(results)}),
+                             reply_markup=None if errors else keyboards.staff_back())
         if errors:
-            await message.answer("\n".join(render("bulk_error", {"count": count, "reason": render(result.code, result.data)})
-                                           for count, result in errors.values()))
+            await message.answer(
+                "\n".join(render("bulk_error", {"count": count, "reason": render(result.code, result.data)})
+                          for count, result in errors.values()),
+                reply_markup=keyboards.staff_back(),
+            )
 
     @router.callback_query(admin.bulk_create, F.data.startswith("admin:bulk_save:"))
     async def bulk_save(callback, state):
@@ -256,8 +279,11 @@ def create_router(ports=None):
         await bulk(callback.message.model_copy(update={"from_user": callback.from_user, "text": "\n".join(data["bulk_fields"])}), state)
 
     @router.message(admin.bulk_create)
-    async def bulk_text(message):
-        await message.answer(render("bulk"))
+    async def bulk_text(message, state):
+        if (await state.get_data()).get("bulk_fields"):
+            await show_bulk_step(message, state)
+            return
+        await message.answer(render("bulk"), reply_markup=keyboards.staff_back())
 
     @router.callback_query(F.data == "admin:reports")
     async def reports(callback, state):
@@ -277,7 +303,8 @@ def create_router(ports=None):
         await retire_prompt(callback, state)
         await state.set_data({"report_kind": kind})
         await prompt(callback, state, render("report_period"), keyboards._buttons([
-            ("Последние 7 дней", "admin:period:7"), ("Последние 30 дней", "admin:period:30")]))
+            ("Последние 7 дней", "admin:period:7"), ("Последние 30 дней", "admin:period:30"),
+            ("Назад к отчётам", "admin:reports")]))
 
     @router.callback_query(admin.report_period, F.data.in_({"admin:period:7", "admin:period:30"}))
     async def period(callback, state):
@@ -320,9 +347,10 @@ def create_router(ports=None):
         if result.code != Codes.OK:
             await message.answer(render(result.code, result.data))
             return
-        await message.answer(result.data["summary"])
+        await message.answer(result.data["summary"],
+                             reply_markup=None if result.data.get("csv_path") else keyboards.staff_back())
         if result.data.get("csv_path"):
-            await message.answer_document(FSInputFile(result.data["csv_path"]))
+            await message.answer_document(FSInputFile(result.data["csv_path"]), reply_markup=keyboards.staff_back())
 
     @router.message(admin.report_period)
     async def report_needs_text(message):

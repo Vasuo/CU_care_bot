@@ -94,13 +94,13 @@ def create_router(ports=None):
             await callback.message.answer(render(Codes.FORBIDDEN))
             return
         if await state.get_state():
-            await callback.message.answer(render("busy"))
+            await callback.message.answer(render("busy"), reply_markup=keyboards._buttons([("Мои слоты", "staff:slots")]))
             return
         await state.set_state(specialist.slot_form)
         await state.set_data({"operation": "create"})
         await start_prompt(callback, state)
 
-    @router.callback_query(F.data.regexp(r"^staff:(edit|delete):[0-9]+$"))
+    @router.callback_query(F.data.regexp(r"^staff:(edit|delete|close):[0-9]+$"))
     async def action(callback, state):
         await callback.answer()
         _, operation, value = callback.data.split(":")
@@ -114,13 +114,22 @@ def create_router(ports=None):
             await callback.message.answer(render(Codes.FORBIDDEN))
             return
         if await state.get_state():
-            await callback.message.answer(render("busy"))
+            await callback.message.answer(render("busy"), reply_markup=keyboards._buttons([("Мои слоты", "staff:slots")]))
             return
         if operation == "edit":
             await state.set_state(specialist.slot_form)
             await state.set_data({"operation": "edit", "slot_id": row["id"]})
             await callback.message.answer(render("current_slot", row))
             await start_prompt(callback, state)
+        elif operation == "close":
+            if row["status"] != "booked":
+                await callback.message.answer(render(Codes.INVALID))
+                return
+            token = secrets.token_hex(4)
+            await state.set_state(specialist.delete_confirm)
+            await state.set_data({"pending_close": {"id": row["id"], "token": token}})
+            await prompt(callback, state, render("close_prompt", row), keyboards._buttons([
+                ("Да, закрыть слот", f"staff:close_yes:{row['id']}:{token}"), ("Оставить", "staff:slots")]))
         else:
             if row["status"] != "free":
                 await callback.message.answer(render(Codes.SLOT_BUSY))
@@ -131,6 +140,29 @@ def create_router(ports=None):
                                   "start_at": str(row["start_at"]), "end_at": str(row["end_at"])}})
             await prompt(callback, state, render("delete_prompt", row), keyboards._buttons([
                 ("Удалить", f"staff:delete_yes:{row['id']}:{token}"), ("Оставить", "staff:slots")]))
+
+    @router.callback_query(specialist.delete_confirm, F.data.regexp(r"^staff:close_yes:[0-9]+:[0-9a-f]{8}$"))
+    async def close_yes(callback, state, adapter):
+        await callback.answer()
+        _, _, value, token = callback.data.split(":")
+        pending = (await state.get_data()).get("pending_close", {})
+        if pending.get("id") != int(value) or pending.get("token") != token:
+            await stale_notice(callback)
+            return
+        _, sid = identity(callback)
+        row = next((r for r in ports.list_slots(sid) if r["id"] == int(value) and r["specialist_id"] == sid), None) if sid is not None else None
+        await retire_prompt(callback, state)
+        await state.clear()
+        if row is None:
+            await callback.message.answer(render(Codes.FORBIDDEN))
+        else:
+            async def _notify_student(student_id: int, text: str) -> None:
+                user = UserService.get_by_id(student_id)
+                if user and user.get("messenger_id") is not None:
+                    await adapter.send_message(int(user["messenger_id"]), text)
+            result = await SlotService.close(row["id"], notify=_notify_student)
+            await callback.message.answer(render(result.code, result.data))
+        await show(callback, state)
 
     @router.callback_query(specialist.delete_confirm, F.data.regexp(r"^staff:delete_yes:[0-9]+:[0-9a-f]{8}$"))
     async def delete_yes(callback, state):
@@ -207,6 +239,10 @@ def create_router(ports=None):
             if start >= end:
                 await end_prompt(message, state, "end_error")
                 return
+            if start <= datetime.now(ZoneInfo(settings.TZ)):
+                await state.update_data(draft_start=None, selected_date=None)
+                await start_prompt(message, state, "past_error")
+                return
             token = secrets.token_hex(4)
             await state.update_data(pending_interval=[start.strftime("%Y-%m-%d %H:%M"), end.strftime("%Y-%m-%d %H:%M")], save_token=token)
             await prompt(message, state, render("slot_preview", {"start_at": start, "end_at": end}),
@@ -220,6 +256,9 @@ def create_router(ports=None):
             return
         if start >= end:
             await message.answer(render("end_error"), reply_markup=keyboards.staff_back())
+            return
+        if start <= datetime.now(ZoneInfo(settings.TZ)):
+            await message.answer(render("past_error"), reply_markup=keyboards.staff_back())
             return
         data = await state.get_data()
         actor, sid = identity(message)

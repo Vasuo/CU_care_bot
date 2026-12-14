@@ -158,7 +158,7 @@ class TimeAdapterTests(unittest.IsolatedAsyncioTestCase):
             await adapter.clear_buttons(uid, msg_id)
             patch_calls = [c for c in self.calls if c[1].endswith("/patch")]
             self.assertEqual(len(patch_calls), 2)
-            self.assertEqual(patch_calls[1][2], {"props": {"attachments": []}})
+            self.assertEqual(patch_calls[1][2], {"props": {}})
 
             doc_msg = await adapter.send_document(uid, "report.csv", b"col1,col2\n1,2\n", "Отчёт")
             self.assertIsInstance(doc_msg, int)

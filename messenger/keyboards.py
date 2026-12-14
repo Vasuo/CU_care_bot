@@ -233,7 +233,13 @@ class Keyboards:
 
     def queue_entries_keyboard(self, rows, page=1, pages=1):
         from messenger.student_view import local_date
-        keyboard = self._buttons([("Выйти: " + str(r.get("specialist", "Специалист")) + " · " + local_date(r.get("start_at")), f"queue:leave:{r['slot_id']}") for r in rows])
+        buttons = []
+        for r in rows:
+            label = str(r.get("specialist", "Специалист")) + " · " + local_date(r.get("start_at"))
+            if r.get("status") == "offered":
+                buttons.append((f"Принять: {label}", f"queue:accept:{r['slot_id']}"))
+            buttons.append((f"Выйти: {label}", f"queue:leave:{r['slot_id']}"))
+        keyboard = self._buttons(buttons)
         keyboard.inline_keyboard[-1:-1] = self.page_buttons("queue:list", page, pages)
         return keyboard
 
@@ -267,10 +273,12 @@ class Keyboards:
         from messenger.student_view import local_date
         buttons = [("Создать слот", "staff:create")]
         for slot in slots:
+            label = local_date(slot.get("start_at"))
             if slot["status"] == "free":
-                label = local_date(slot.get("start_at"))
                 buttons.extend([(f"Изменить: {label}", f"staff:edit:{slot['id']}"),
                                 (f"Удалить: {label}", f"staff:delete:{slot['id']}")])
+            elif slot["status"] == "booked":
+                buttons.append((f"Закрыть: {label}", f"staff:close:{slot['id']}"))
         keyboard = self._buttons(buttons)
         keyboard.inline_keyboard[-1:-1] = self.page_buttons("staff:page", page, pages)
         return keyboard

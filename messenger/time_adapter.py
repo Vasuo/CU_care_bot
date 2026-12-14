@@ -120,6 +120,7 @@ class TimeAdapter(CorporateAdapter):
         self._dm_channels: dict[str, str] = {}
         self._local_to_post: OrderedDict[int, str] = OrderedDict()
         self._post_to_local: OrderedDict[str, int] = OrderedDict()
+        self._post_texts: OrderedDict[int, str] = OrderedDict()
         self._message_owners: OrderedDict[int, int] = OrderedDict()
         self._tickets: OrderedDict[str, list[Any]] = OrderedDict()
         self._msg_seq = itertools.count(1)
@@ -151,6 +152,7 @@ class TimeAdapter(CorporateAdapter):
         while len(self._local_to_post) > 4096:
             old_local, old_post = self._local_to_post.popitem(last=False)
             self._post_to_local.pop(old_post, None)
+            self._post_texts.pop(old_local, None)
             self._message_owners.pop(old_local, None)
         return local_id
 
@@ -262,6 +264,7 @@ class TimeAdapter(CorporateAdapter):
                 self._tickets.pop(ticket, None)
             return None
         local_id = self._register_post(str(result["id"]), int(user_id))
+        self._post_texts[local_id] = text
         for ticket in tickets:
             self._tickets[ticket][3] = local_id
         return local_id
@@ -282,6 +285,8 @@ class TimeAdapter(CorporateAdapter):
         }
         result = await self._request("PUT", f"/posts/{post_id}/patch", json_body=payload)
         success = isinstance(result, dict) and bool(result.get("id"))
+        if success:
+            self._post_texts[message_id] = text
         for ticket in tickets:
             if success:
                 self._tickets[ticket][3] = message_id
@@ -298,8 +303,22 @@ class TimeAdapter(CorporateAdapter):
         result = await self._request(
             "PUT",
             f"/posts/{post_id}/patch",
-            json_body={"props": {"attachments": []}},
+            json_body={"props": {}},
         )
+        if not isinstance(result, dict) or not result.get("id"):
+            saved_text = self._post_texts.get(message_id)
+            if saved_text is not None:
+                result = await self._request(
+                    "PUT",
+                    f"/posts/{post_id}/patch",
+                    json_body={"message": saved_text, "props": {}},
+                )
+        if not isinstance(result, dict) or not result.get("id"):
+            result = await self._request(
+                "PATCH",
+                f"/posts/{post_id}",
+                json_body={"props": {}},
+            )
         if not isinstance(result, dict) or not result.get("id"):
             raise OSError("Time clear_buttons failed")
 
