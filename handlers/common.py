@@ -5,11 +5,11 @@ from collections import defaultdict
 
 from aiogram import BaseMiddleware, F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from messenger.keyboards import keyboards
 from services.user_service import UserService
-from handlers.ui import retire_prompt, stale_notice
+from handlers.ui import remove_buttons, retire_prompt, stale_notice
 
 from services.results import Codes, render
 from core.models import Role
@@ -59,20 +59,39 @@ async def guard(user_id: int, action: str | None = None) -> bool:
 
 
 async def show_menu(event, state, text="Выберите действие:"):
-    await retire_prompt(event, state)
+    data = await state.get_data()
+    reference = data.get("ui_prompt")
     await state.clear()
     user = UserService.get_by_messenger_id(event.from_user.id)
     if not user or not user.get("is_active"):
+        if reference:
+            await remove_buttons(event, reference)
         if isinstance(event, CallbackQuery):
             await event.answer(render(Codes.ACCESS_DENIED), show_alert=True)
         else:
             await event.answer(render(Codes.ACCESS_DENIED))
         return
     target = event.message if isinstance(event, CallbackQuery) else event
+    keyboard = keyboards.main_menu(user["role"])
     if isinstance(event, CallbackQuery):
         await event.answer()
+        if target and (isinstance(keyboard, InlineKeyboardMarkup) or getattr(event.bot.session, "adapter", None) is not None):
+            current = {"chat_id": target.chat.id, "message_id": target.message_id}
+            if reference and reference != current:
+                await remove_buttons(event, reference)
+            try:
+                await target.edit_text(text, reply_markup=keyboard)
+                return
+            except Exception:
+                await remove_buttons(event, current)
+                await target.answer(text, reply_markup=keyboard)
+                return
+    if reference:
+        await remove_buttons(event, reference)
+    if isinstance(event, CallbackQuery) and target:
+        await remove_buttons(event, {"chat_id": target.chat.id, "message_id": target.message_id})
     if target:
-        await target.answer(text, reply_markup=keyboards.main_menu(user["role"]))
+        await target.answer(text, reply_markup=keyboard)
 
 
 def event_action(event, state_name=None, state_data=None):

@@ -99,17 +99,18 @@ def render(code, data=None):
         return f"Шаг {data['step']} из 6. {prompts[data['step']]}"
     if code == "bulk_preview":
         fields = data["fields"]
-        return f"Проверьте расписание:\n{data['specialist']}\n{fields[1]} — {fields[2]}\n{fields[3]}–{fields[4]}, по {fields[5]} мин.\nДни недели: {fields[6]}\nЧасовой пояс: {settings.TZ}.\nСоздать слоты?"
+        count_line = f"\nБудет создано слотов: {data['count']}" if data.get("count") is not None else ""
+        return f"Проверьте расписание:\n{data['specialist']}\n{fields[1]} — {fields[2]}\n{fields[3]}–{fields[4]}, по {fields[5]} мин.\nДни недели: {fields[6]}{count_line}\nЧасовой пояс: {settings.TZ}.\nСоздать слоты?"
     if code == "admin_row":
         return f"{data['id']} · {data.get('full_name', '')}"
     if code == "CONFLICT":
         return "Пересечение с уже существующим слотом."
     if code == "bulk_result":
         if data["total"] == 0:
-            return "Создано: 0. По заданным параметрам не сформировано ни одного слота (проверьте даты, дни недели и длительность)."
+            return "Создано: 0 слотов. По заданным параметрам не сформировано ни одного слота (проверьте даты, дни недели и длительность)."
         if data["created"] < data["total"]:
-            return f"Создано: {data['created']} из {data['total']}. Пропущено: {data['total'] - data['created']}."
-        return f"Создано: {data['created']} из {data['total']}."
+            return f"Создано: {data['created']} из {data['total']} слотов. Пропущено: {data['total'] - data['created']}."
+        return f"Создано: {data['created']} из {data['total']} слотов."
     if code == "bulk_error":
         return f"{data['count']} слотов: {data['reason']}"
     return render_result(code, data)

@@ -53,10 +53,29 @@ async def retire_prompt(event, state):
 
 
 async def prompt(event, state, text, keyboard):
+    supports_edit = getattr(event.bot.session, "supports_message_markup_edit", True)
+    if isinstance(event, CallbackQuery) and event.message:
+        data = await state.get_data()
+        reference = data.pop("ui_prompt", None)
+        current = {"chat_id": event.message.chat.id, "message_id": event.message.message_id}
+        if reference and reference != current:
+            await state.set_data(data)
+            await remove_buttons(event, reference)
+        try:
+            sent = await event.message.edit_text(text, reply_markup=keyboard)
+            target_msg = sent if isinstance(sent, Message) else event.message
+            if supports_edit:
+                await state.update_data(ui_prompt={"chat_id": target_msg.chat.id, "message_id": target_msg.message_id})
+            return
+        except Exception:
+            await remove_buttons(event, current)
+            sent = await event.message.answer(text, reply_markup=keyboard)
+            if isinstance(sent, Message) and supports_edit:
+                await state.update_data(ui_prompt={"chat_id": sent.chat.id, "message_id": sent.message_id})
+            return
     await retire_prompt(event, state)
-    target = event.message if isinstance(event, CallbackQuery) else event
-    sent = await target.answer(text, reply_markup=keyboard)
-    if isinstance(sent, Message) and getattr(event.bot.session, "supports_message_markup_edit", True):
+    sent = await event.answer(text, reply_markup=keyboard)
+    if isinstance(sent, Message) and supports_edit:
         await state.update_data(ui_prompt={"chat_id": sent.chat.id, "message_id": sent.message_id})
 
 

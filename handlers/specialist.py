@@ -56,13 +56,14 @@ def create_router(ports=None):
                 pass  # Если старое сообщение нельзя изменить, показываем новый список.
         await target.answer(text, reply_markup=keyboard)
 
-    async def start_prompt(event, state, error=None):
+    async def start_prompt(event, state, error=None, *, prefix=None):
         token = secrets.token_hex(4)
         today = datetime.now(ZoneInfo(settings.TZ)).date()
         dates = [(today + timedelta(days=offset)).isoformat() for offset in range(7)]
         await state.update_data(date_token=token, quick_dates=dates)
         buttons = [(render("date_button", {"date": value, "offset": offset}), f"staff:date:{token}:{value}") for offset, value in enumerate(dates)]
-        await prompt(event, state, (render(error) + "\n\n" if error else "") + render("start_step"), keyboards._buttons(buttons))
+        parts = [part for part in (render(error) if error else None, prefix, render("start_step")) if part]
+        await prompt(event, state, "\n\n".join(parts), keyboards._buttons(buttons))
 
     async def end_prompt(event, state, error=None):
         token = secrets.token_hex(4)
@@ -119,8 +120,7 @@ def create_router(ports=None):
         if operation == "edit":
             await state.set_state(specialist.slot_form)
             await state.set_data({"operation": "edit", "slot_id": row["id"]})
-            await callback.message.answer(render("current_slot", row))
-            await start_prompt(callback, state)
+            await start_prompt(callback, state, prefix=render("current_slot", row))
         elif operation == "close":
             if row["status"] != "booked":
                 await callback.message.answer(render(Codes.INVALID))

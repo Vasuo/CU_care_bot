@@ -406,7 +406,7 @@ def create_router(ports=None):
     @router.callback_query(F.data == "menu:my_bookings")
     async def bookings(event, state, adapter):
         await acknowledge(event)
-        await show_bookings(event, state, adapter, resend=True)
+        await show_bookings(event, state, adapter, resend=True, edit=isinstance(event, CallbackQuery))
 
     @router.callback_query(F.data == "booking:history")
     async def history(callback, state, adapter):
@@ -525,7 +525,7 @@ def create_router(ports=None):
     @router.callback_query(F.data == "menu:queue")
     async def queue(event, state, adapter):
         await acknowledge(event)
-        await show_queue(event, state, adapter)
+        await show_queue(event, state, adapter, edit=isinstance(event, CallbackQuery))
 
     @router.callback_query(F.data.regexp(r"^queue:list:[0-9]+$"))
     async def queue_page(callback, state, adapter):

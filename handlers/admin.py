@@ -93,6 +93,22 @@ def bulk_template(text, actor_id):
     return BulkTemplate(int(sid), first, last, start, end, int(duration), days, created_by=actor_id)
 
 
+def _count_bulk_slots(template):
+    count = 0
+    days = set(template.weekdays)
+    duration = timedelta(minutes=template.duration_minutes)
+    current = template.date_start
+    while current <= template.date_end:
+        if current.weekday() in days:
+            start_min = template.time_start.hour * 60 + template.time_start.minute
+            end_min = template.time_end.hour * 60 + template.time_end.minute
+            step = int(duration.total_seconds() // 60)
+            if step > 0 and end_min >= start_min:
+                count += (end_min - start_min) // step
+        current += timedelta(days=1)
+    return count
+
+
 def create_router(ports=None):
     ports = ports if ports is not None else StaffPorts()
     router = Router(name="admin")
@@ -107,7 +123,11 @@ def create_router(ports=None):
         back = ("Назад", f"admin:bulk_back:{token}") if len(fields) > 1 else ("Выбрать специалиста", "admin:create_slots")
         if len(fields) == 7:
             await state.update_data(bulk_token=token)
-            await prompt(message, state, render("bulk_preview", {"fields": fields, "specialist": data["bulk_name"]}),
+            try:
+                count = _count_bulk_slots(bulk_template("\n".join(fields), 0))
+            except FormInputError:
+                count = None
+            await prompt(message, state, render("bulk_preview", {"fields": fields, "specialist": data["bulk_name"], "count": count}),
                                  keyboards._buttons([("Создать слоты", f"admin:bulk_save:{token}"), back,
                                                                   ("Начать заново", "admin:create_slots")]))
         else:
@@ -120,17 +140,22 @@ def create_router(ports=None):
     @router.message(Command("admins", ignore_mention=True))
     @router.callback_query(F.data == "admin:users")
     async def admins(event, state):
-        await retire_prompt(event, state)
         await state.clear()
-        if isinstance(event, CallbackQuery):
-            await event.answer()
         actor = UserService.get_by_messenger_id(event.from_user.id)["id"]
         rows = ports.list_admins(actor)
-        target = event.message if isinstance(event, CallbackQuery) else event
-        await target.answer(
-            render("admins") + "\n" + ("\n".join(render("admin_row", r) for r in rows) or render("empty")),
-            reply_markup=keyboards.staff_back(),
-        )
+        text = render("admins") + "\n" + ("\n".join(render("admin_row", r) for r in rows) or render("empty"))
+        if isinstance(event, CallbackQuery):
+            await event.answer()
+            if event.message:
+                try:
+                    await event.message.edit_text(text, reply_markup=keyboards.staff_back())
+                    return
+                except Exception:
+                    await retire_prompt(event, state)
+                    await event.message.answer(text, reply_markup=keyboards.staff_back())
+                    return
+        await retire_prompt(event, state)
+        await event.answer(text, reply_markup=keyboards.staff_back())
 
     @router.callback_query(F.data.in_({"admin:upload", "admin:create_slots"}))
     async def begin(callback, state):
@@ -300,17 +325,22 @@ def create_router(ports=None):
         if kind not in {"attendance", "slot_load", "queue_length", "cancellations"}:
             await callback.message.answer(render(Codes.INVALID))
             return
-        await retire_prompt(callback, state)
         await state.set_data({"report_kind": kind})
         await prompt(callback, state, render("report_period"), keyboards._buttons([
+            ("Ближайшие 7 дней", "admin:period:next:7"), ("Ближайшие 30 дней", "admin:period:next:30"),
             ("Последние 7 дней", "admin:period:7"), ("Последние 30 дней", "admin:period:30"),
             ("Назад к отчётам", "admin:reports")]))
 
-    @router.callback_query(admin.report_period, F.data.in_({"admin:period:7", "admin:period:30"}))
+    @router.callback_query(admin.report_period, F.data.in_({"admin:period:7", "admin:period:30", "admin:period:next:7", "admin:period:next:30"}))
     async def period(callback, state):
         await callback.answer()
-        end = date.today()
-        start = end - timedelta(days=int(callback.data.split(":")[-1])-1)
+        parts = callback.data.split(":")
+        days = int(parts[-1]) - 1
+        today = date.today()
+        if parts[2] == "next":
+            start, end = today, today + timedelta(days=days)
+        else:
+            start, end = today - timedelta(days=days), today
         await report_input(callback.message.model_copy(update={"from_user": callback.from_user, "text": f"{start} {end}"}), state)
 
     @router.message(admin.report_period, F.text)

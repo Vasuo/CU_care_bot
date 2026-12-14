@@ -281,7 +281,7 @@ class UserExperience(unittest.IsolatedAsyncioTestCase):
         save_token = (await self.state(2).get_data())["bulk_token"]
         await self.feed(2, callback=f"admin:bulk_save:{save_token}")
         self.assertEqual(len(self.staff.list_slots(self.sid)), 2)
-        self.assertIn("Создано: 2 из 2.", self.texts()[-1])
+        self.assertIn("Создано: 2 из 2 слотов.", self.texts()[-1])
 
     async def test_bulk_conflict_and_zero_slot_messages_are_clear(self):
         from messenger.staff_view import render
@@ -289,7 +289,7 @@ class UserExperience(unittest.IsolatedAsyncioTestCase):
         self.assertIn("По заданным параметрам не сформировано ни одного слота",
                       render("bulk_result", {"created": 0, "total": 0}))
         self.assertEqual(render("bulk_result", {"created": 108, "total": 120}),
-                         "Создано: 108 из 120. Пропущено: 12.")
+                         "Создано: 108 из 120 слотов. Пропущено: 12.")
 
     async def test_queue_accept_offered_books_slot_and_protects_comment_menu_text(self):
         from services.waitlist_service import WaitlistService
@@ -341,3 +341,9 @@ class UserExperience(unittest.IsolatedAsyncioTestCase):
             await self.feed(2, value)
         self.assertIn("больше рабочего интервала", self.texts()[-1])
         self.assertEqual(len((await self.state(2).get_data())["bulk_fields"]), 5)
+
+    async def test_menu_transitions_edit_message_instead_of_sending_new(self):
+        await self.feed(2, "/start")
+        for cb in ("admin:reports", "admin:report:attendance", "menu:back", "admin:users", "menu:back"):
+            await self.feed(2, callback=cb)
+            self.assertEqual(self.bot.session.make_request.call_args.args[1].__api_method__, "editMessageText")
