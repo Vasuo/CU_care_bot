@@ -5,6 +5,7 @@
 CREATE TABLE IF NOT EXISTS users (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     messenger_id TEXT NOT NULL UNIQUE,
+    time_user_id TEXT,
     role         TEXT NOT NULL CHECK (role IN ('student', 'specialist', 'admin')),
     full_name    TEXT NOT NULL,
     course       INTEGER,
@@ -13,6 +14,9 @@ CREATE TABLE IF NOT EXISTS users (
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_time_user_id
+    ON users(time_user_id) WHERE time_user_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS specialists (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -16,6 +16,20 @@ from utils.logging import get_logger
 logger = get_logger("cunitar.main")
 
 
+def _active_time_ids() -> list[str]:
+    """Time ID активных пользователей из БД — для поллинга без рестарта."""
+    import sqlite3
+    path = os.environ.get("DB_PATH", "data/time.db")
+    try:
+        with sqlite3.connect(path) as conn:
+            return [r[0] for r in conn.execute(
+                "SELECT time_user_id FROM users WHERE active=1 "
+                "AND time_user_id IS NOT NULL AND time_user_id<>'' ORDER BY id")]
+    except Exception:
+        logger.exception("active_time_ids failed")
+        return []
+
+
 def create_adapter():
     if settings.MESSENGER == "corporate":
         adapter_type = CorporateAdapter
@@ -163,6 +177,8 @@ async def main() -> int:
     deps = None
     try:
         adapter = create_adapter()
+        if hasattr(adapter, "download_file"):
+            adapter.poll_users_provider = _active_time_ids
         if isinstance(adapter, CorporateAdapter) and (not adapter.corp_url or not adapter.corp_token):
             raise ValueError("Corporate transport requires CORP_URL and CORP_TOKEN")
         deps = _init_services(adapter)

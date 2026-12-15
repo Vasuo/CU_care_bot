@@ -189,6 +189,29 @@ class TimeAdapter(CorporateAdapter):
                 return None
         return None
 
+    async def resolve_username(self, login: str) -> str | None:
+        """Time ID по логину (без @). None, если пользователь не найден."""
+        login = str(login or "").strip().lstrip("@")
+        if not login:
+            return None
+        data = await self._request("GET", f"/users/username/{login}")
+        if isinstance(data, dict) and data.get("id"):
+            return str(data["id"])
+        return None
+
+    def _poll_users(self) -> list[str]:
+        """Список Time ID для опроса: провайдер из БД, иначе TIME_POLL_USERS."""
+        provider = getattr(self, "poll_users_provider", None)
+        if callable(provider):
+            try:
+                found = [str(x).strip() for x in provider() if x]
+                if found:
+                    return found
+            except Exception:
+                logger.exception("Time poll: provider failed, falling back to env")
+        import os as _os
+        return [x.strip() for x in _os.environ.get("TIME_POLL_USERS", "").split(",") if x.strip()]
+
     async def ensure_bot_user_id(self) -> str | None:
         if self.bot_user_id:
             return self.bot_user_id
@@ -538,9 +561,17 @@ class TimeAdapter(CorporateAdapter):
         if since_map is None:
             since_map = self._poll_since = {}
         floor = int(_time.time() * 1000)
-        users = [x.strip() for x in _os.environ.get("TIME_POLL_USERS", "").split(",") if x.strip()]
-        logger.info("Time poll: %d users configured", len(users))
+        users = self._poll_users()
+        logger.info("Time poll: %d users configured (source=%s)", len(users),
+                    "db" if getattr(self, "poll_users_provider", None) else "env")
+        cycle = 0
         while not self._ws_closing:
+            cycle += 1
+            if cycle % 10 == 0:
+                fresh = self._poll_users()
+                if fresh != users:
+                    logger.info("Time poll: refreshed -> %d users", len(fresh))
+                    users = fresh
             try:
                 for raw_user in users:
                     if raw_user not in self._dm_channels:

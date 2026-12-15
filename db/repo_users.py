@@ -63,20 +63,21 @@ class RepoUsers:
         course: int | str | None = None,
         stream: str | None = None,
         active: bool = True,
+        time_user_id: str | None = None,
         conn=None,
     ) -> int:
         if conn is not None:
             cur = conn.execute(
-                "INSERT INTO users(messenger_id, role, full_name, course, stream, active) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (str(messenger_id), role, full_name, course, stream, int(active)),
+                "INSERT INTO users(messenger_id, time_user_id, role, full_name, course, stream, active) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (str(messenger_id), time_user_id, role, full_name, course, stream, int(active)),
             )
             return int(cur.lastrowid)
         with get_connection(self.db_path) as connection:
             cur = connection.execute(
-                "INSERT INTO users(messenger_id, role, full_name, course, stream, active) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (str(messenger_id), role, full_name, course, stream, int(active)),
+                "INSERT INTO users(messenger_id, time_user_id, role, full_name, course, stream, active) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (str(messenger_id), time_user_id, role, full_name, course, stream, int(active)),
             )
             return int(cur.lastrowid)
 
@@ -109,6 +110,22 @@ class RepoUsers:
                 (int(bool(active)), user_id),
             )
             return cur.rowcount == 1
+
+    def set_time_user_id(self, user_id: int, time_user_id: str | None, conn=None) -> bool:
+        sql = ("UPDATE users SET time_user_id=?, "
+               "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?")
+        params = (time_user_id or None, user_id)
+        if conn is not None:
+            return conn.execute(sql, params).rowcount == 1
+        with get_connection(self.db_path) as connection:
+            return connection.execute(sql, params).rowcount == 1
+
+    def list_active_time_ids(self) -> list[str]:
+        """Time ID всех активных пользователей — источник списка для поллинга."""
+        with get_connection(self.db_path) as conn:
+            return [r[0] for r in conn.execute(
+                "SELECT time_user_id FROM users WHERE active=1 "
+                "AND time_user_id IS NOT NULL AND time_user_id<>'' ORDER BY id")]
 
     def list_by_role(self, role: str, active_only: bool = False) -> list[dict[str, Any]]:
         sql = "SELECT * FROM users WHERE role = ?"

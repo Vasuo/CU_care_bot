@@ -109,6 +109,45 @@ def _count_bulk_slots(template):
     return count
 
 
+async def _enrich_csv_with_time_ids(adapter, content: bytes) -> bytes:
+    """Дополнить CSV колонкой time_user_id, разрезолвив login через Time."""
+    resolve = getattr(adapter, "resolve_username", None)
+    if not callable(resolve):
+        return content
+    import csv
+    import io
+    from messenger.time_adapter import time_user_id_to_int
+    text = content.decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames or "login" not in reader.fieldnames:
+        return content
+    rows = list(reader)
+    fields = list(reader.fieldnames)
+    if "time_user_id" not in fields:
+        fields.append("time_user_id")
+    for index, row in enumerate(rows, start=2):
+        login = (row.get("login") or "").strip().lstrip("@")
+        if not login or (row.get("time_user_id") or "").strip():
+            continue
+        try:
+            time_id = await resolve(login)
+        except Exception:
+            logger.exception("resolve login failed: %s", login)
+            time_id = None
+        if not time_id:
+            logger.warning("login не найден в Time: %s (строка %d)", login, index)
+            continue
+        row["time_user_id"] = str(time_id)
+        if not (row.get("messenger_id") or "").strip():
+            row["messenger_id"] = str(time_user_id_to_int(str(time_id)))
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=fields)
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({key: (row.get(key) or "") for key in fields})
+    return out.getvalue().encode("utf-8")
+
+
 def create_router(ports=None):
     ports = ports if ports is not None else StaffPorts()
     router = Router(name="admin")
@@ -180,7 +219,7 @@ def create_router(ports=None):
     async def template(callback):
         await callback.answer()
         await callback.message.answer_document(BufferedInputFile(
-            b"\xef\xbb\xbffull_name,course,stream,role,messenger_id\n", filename="users_template.csv"))
+            b"\xef\xbb\xbffull_name,course,stream,role,messenger_id,login,specialist_type\n", filename="users_template.csv"))
         await callback.message.answer(render("template_hint"))
 
     @router.callback_query(admin.bulk_create, F.data.startswith("admin:bulk_specialist:"))
@@ -235,9 +274,9 @@ def create_router(ports=None):
                     buffer.write(await getter(document.file_id))
                 else:
                     await adapter.bot.download(document.file_id, destination=buffer)
+                content = await _enrich_csv_with_time_ids(adapter, buffer.getvalue())
                 actor = UserService.get_by_messenger_id(message.from_user.id)["id"]
-                # ЗАГЛУШКА владельца импорта: не выбираем формат и не разбираем файл за него.
-                result = ports.import_lists(actor, document.file_name, buffer.getvalue())
+                result = ports.import_lists(actor, document.file_name, content)
             await message.answer(render(result.code, result.data), reply_markup=keyboards.staff_back())
         except NotImplementedError:
             await message.answer(render("unavailable"), reply_markup=keyboards.staff_back())

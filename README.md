@@ -1,219 +1,317 @@
-# CU care bot — Telegram-бот записи к специалистам
+# CU Care Bot — запись к специалистам в корпоративном мессенджере Time
 
-Корпоративный режим:
-- **Time (`time-messenger.ru`, API v4):** [подключение и настройка](docs/time.md).
-- **Битрикс24 (`imbot.v2`):** [подключение](docs/corporate.md) и [API-контракт](docs/corporate_api.md).
-- **Общий HTTP-шлюз (`gateway`):** [контракт](docs/CORPORATE_ADAPTER.md).
+Бот для записи студентов и сотрудников к психологам и наставникам: расписание специалиста, запись на свободный слот, очередь ожидания, отмена, напоминания, отчёты для администраторов.
 
-Прототип: запись студентов к наставникам и психологам через Telegram-бота.
-Python 3.11+, aiogram 3.x, SQLite (WAL), unittest.
+Работает внутри корпоративного мессенджера Time (совместим с Mattermost API v4). Транспорт изолирован: бизнес-логика (`core/`, `services/`) не знает о мессенджере, общение идёт через слой `messenger/`. Есть второй транспорт — Telegram (`MESSENGER=telegram`), он используется только для демо и локальной разработки.
 
-## Быстрый старт (локально)
+---
 
-```cmd
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -r requirements.txt
-copy .env.example .env
-python app.py
+## 1. Возможности и сценарии
+
+### Роли
+
+| Роль | Что может |
+|---|---|
+| Студент (`student`) | записаться на слот, смотреть свои записи, отменять, вставать в очередь, проходить опрос |
+| Специалист (`specialist`) | создавать, изменять, удалять свои слоты; видеть записи к себе |
+| Администратор (`admin`) | создавать слоты за любого специалиста, отчёты, список администраторов, импорт списка людей из CSV |
+
+Роль хранится в БД. Меню строится по роли при каждом `/start` (или при сообщении `меню`).
+
+### Запись на приём (студент)
+
+`Записаться` → опрос (можно `Пропустить`) → фильтры (специалист, тип, даты) → `Показать время` → выбор слота → комментарий или `Без комментария` → «Вы записаны».
+
+### Мои записи и отмена
+
+`Мои записи` → карточка с датой, специалистом, статусом → `Отменить` (с подтверждением). Освободившийся слот снова становится доступным.
+
+### Очередь ожидания
+
+Если свободных слотов нет — `Очередь` → встать в очередь (позиция видна), выйти из очереди. Позиции пересчитываются автоматически.
+
+### Работа специалиста
+
+`Мои слоты` → список слотов (будущие сверху) → создать одиночный слот, создать серию (мастер: даты, часы, длительность, дни недели), изменить, удалить. Удаление занятого слота требует подтверждения.
+
+### Админка
+
+- `Создать слоты` — массовое создание слотов за любого специалиста (мастер с предпросмотром).
+- `Отчёты` — 4 типа: посещаемость, загрузка слотов, длина очереди, отмены. Период задаётся текстом `ГГГГ-ММ-ДД ГГГГ-ММ-ДД`; результат — сводка в чате плюс CSV-файл вложением.
+- `Админы` — список администраторов.
+- `Загрузить списки` — импорт CSV с людьми (см. раздел 2).
+
+### Автоматика (планировщик)
+
+- напоминание накануне приёма;
+- закрытие слота за час до начала (новые записи запрещаются);
+- таймаут оффера очереди 30 минут, затем оффер уходит следующему;
+- ежедневная уборка просроченных офферов.
+
+---
+
+## 2. Импорт списка людей (CSV) — читать внимательно
+
+### Формат файла
+
+```
+full_name,course,stream,role,messenger_id,login,specialist_type
 ```
 
-Заполни `.env` (`BOT_TOKEN`, `ADMIN_SEED_IDS`) — пример в `.env.example`.
-Для запуска напрямую через Python экспортируй эти переменные и `DB_PATH`
-в окружение оболочки: приложение самостоятельно `.env` не читает.
-При запуске через Compose файл загружается автоматически (инструкция ниже).
-Без настоящего токена запуск завершится понятным сообщением.
+| Колонка | Обязательна | Что это |
+|---|---|---|
+| `full_name` | да | ФИО, как показывать в боте |
+| `course` | нет | курс (число) |
+| `stream` | нет | поток |
+| `role` | да | `student`, `specialist` или `admin` |
+| `messenger_id` | нет | внутренний числовой ID. Оставьте пустым — бот посчитает сам |
+| `login` | фактически да | логин в Time без `@`. По нему бот находит человека |
+| `specialist_type` | для специалистов | `psychologist` или `mentor` |
 
-Демо-данные (1 наставник, 1 психолог, 1 студент, 70 слотов на 7 дней):
+Пример:
 
-```cmd
-python -m scripts.seed_demo
+```
+full_name,course,stream,role,messenger_id,login,specialist_type
+Иван Калинин,1,1,student,,i.kalinin,
+Кирилл Москалев,1,1,specialist,,k.moskalev,psychologist
+Пётр Админов,,,admin,,p.adminov,
 ```
 
-Сид идемпотентен, `BOT_TOKEN` ему не нужен — только `DB_PATH` (по умолчанию `data/bot.db`).
+### Главное предупреждение
 
-## Проверка
+**Импорт работает как полный снимок списка.** Все, кого нет в файле, деактивируются и теряют доступ к боту.
 
-```cmd
-python -B run_tests.py -v
-```
+Поэтому:
 
-Набор включает **200 тестов** (после добавления нативного адаптера Time; ранее 98 → 184 → 194) и проверяет UI, сервисы, репозитории, 5 задач scheduler, корпоративный HTTP-шлюз, нативный протокол Битрикс24, нативный адаптер Time API v4 и интеграцию `offer_next` на реальном SQLite.
-CI: `.github/workflows/tests.yml` (последний прогон на `main` — `success`).
-
-Локальный smoke корпоративного режима (без реального стенда):
-
-```cmd
-python scripts/corp_mock.py --port 8099 --user-id 5232862031 --text "/start" --token test
-```
-
-В другом терминале запустить `app.py` с `MESSENGER=corporate`, `CORP_URL=http://127.0.0.1:8099`, `CORP_TOKEN=test`, `CORP_UPDATE_MODE=poll` и подготовленной БД (`scripts/seed_demo.py`). Подробности — в [docs/SMOKE.md](docs/SMOKE.md).
-
-## Структура
-
-- `app.py` — точка запуска.
-- `bot/main.py` — сборка Dispatcher, DI сервисов, `init_db`, `seed_admins`.
-- `handlers/` — `common`, `student`, `specialist`, `admin`, `student_ports`, `staff_ports`.
-- `messenger/` — `adapters` (Telegram / Corporate), `keyboards`, `student_view`, `staff_view`.
-- `services/` — `settings`, `results`, `user/booking/slot/waitlist`, `scheduler`.
-- `core/` — модели и доменные сервисы (`slots`, `waitlist`, `lists`, `reports`).
-- `db/` — `database.py`, `schema.sql`, `repo_*`, `seed_admin.py`.
-- `scripts/seed_demo.py` — демо-сид.
-- `tests/` — unittest: UI, сервисы, репозитории, scheduler, интеграция.
-
-## Зоны ответственности
-
-Локальный источник соглашений — раздел «Контракт команды» в `AGENT.md` (не публикуется).
-
-- **Васко** — конфиг, `UserService`, `guard`, `BookingService`, `Result`/`render`, `db/database.py`, `db/repo_users.py`.
-- **Кирилл** — `SlotService`, `WaitlistService`, `TestService`, `scheduler_service.py`, тесты.
-- **Иван** — схема, `repo_slots/bookings/waitlist/logs`, `seed_admin`.
-- **Лев** — HTTP-транспорт `CorporateAdapter`.
-- **Вова** — `bot/main.py`, `TelegramAdapter`, `keyboards`, `handlers/*`, UI.
-
-## Что готово
-
-- Схема БД: 9 таблиц + 5 индексов, `CHECK`, `created_at/updated_at`.
-- Репозитории, `seed_admin`, `init_db`.
-- Сервисы: `UserService`, атомарный `BookingService` (бронирование слота и вставка записи в одной транзакции, идемпотентная отмена), `SlotService` (включая async `close` с каскадом и уведомлениями), `WaitlistService` (атомарный `offer_next` с `BEGIN IMMEDIATE`).
-- 5 реальных задач scheduler (`services/scheduler_service.py`): `remind_day_before`, `expire_unconfirmed`, `offer_timeout`, `close_before_hour`, `cleanup_offers` с маппингом `users.id -> messenger_id` и идемпотентностью.
-- Handlers всех ролей, FSM, `guard` + `ACTION_ROLES`, middleware сериализации и восстановления сессии.
-- Рабочие UI-порты (`ConnectedStudentPorts`, `ConnectedStaffPorts`, `db/repo_ui.py`): история записей, сохранение `notified`, очередь с позициями и кандидатами, профиль и слоты специалиста, импорт CSV, 4 отчёта, `/admins`.
-- Корпоративный транспорт: нативный адаптер **Time API v4** (`CORP_PROTOCOL=time`, WebSocket `/api/v4/websocket` + webhook кнопок `/time/action` + REST `/api/v4/posts`, `/api/v4/files`), общий HTTP-шлюз (`CORP_PROTOCOL=gateway`) и Битрикс24 `imbot.v2` (`CORP_PROTOCOL=bitrix_bot`), мост Dispatcher в `bot/corporate_runtime.py`, локальный mock-шлюз `scripts/corp_mock.py`.
-- Демо-сид `scripts/seed_demo.py` и резервное копирование `scripts/backup_db.py`.
-- 200 автотестов (`run_tests.py -v`), включая интеграционные тесты на реальных портах и временной SQLite.
-
-## Что осталось
-
-- **Живой корпоративный стенд не проверен:** регистрация бота, получение токена и live smoke на реальном инстансе **Time** (или Битрикс24).
-- **Тест-опрос отменён заказчиком** в v1 — в UI оставлена явная заглушка с кнопкой пропуска; точка DI (`test_service`) сохранена на будущее.
-- **Ручной smoke в живом Telegram и проверка Docker на хосте с Docker Engine** (см. чеклист в [docs/SMOKE.md](docs/SMOKE.md)).
-
-## Ограничения v1
-
-- **Только психолог:** в v1 запись к наставникам отключена, доступна запись только к психологу.
-- **Файлы в корпоративном режиме:** отправка CSV-отчётов поддерживается в Telegram и в нативном адаптере **Time** (`/api/v4/files`); в режимах `gateway` и `bitrix_bot` файлы не отправляются.
-- **Только личные чаты:** групповые чаты и каналы в корпоративном транспорте отклоняются.
-- **Реальные ID сообщений в `gateway`-режиме:** `send_message` возвращает `bool`, настоящий `message_id` шлюз не отдаёт (в `time` и `bitrix_bot` реальные ID сообщений и снятие кнопок поддерживаются).
-- **Один вуз и `MemoryStorage`:** FSM хранится в памяти процесса (при рестарте сессия сбрасывается с уведомлением «сессия прервана, начните заново»).
-
-## Контракты сервисов для UI
-
-Production создаёт `ConnectedStudentPorts` и `ConnectedStaffPorts` в `bot/main.py`.
-Портам разрешены вызовы репозиториев; handlers работают через порты и сервисы.
-Недостающие выборки вынесены в отдельный `db/repo_ui.py`, SQL остаётся в репозиториях.
-ID в портах — внутренние `users.id`/`specialists.id`; даты выдаются в `ZoneInfo(settings.TZ)`.
-
-Точка подключения опроса Кирилла — параметр `test_service` в `ConnectedStudentPorts`:
-
-- `start(user_id)` и `save_answer(user_id, test_id, question_id, answer_index)` возвращают `Result`.
-- `OK`: `{test_id, question: {id, text, options: [str, ...]}}`.
-- `RECOMMENDATION`: `{recommendation: mentor|psychologist|all}` завершает опрос и задаёт фильтр.
-- Необязательный `skip(user_id, test_id)` возвращает `TEST_SKIPPED` или `OK`; без него UI пропускает опрос самостоятельно.
-- Сервис отвечает за вопросы, подсчёт и сохранение в `test_results`. В текущей версии его нет: доступен явный пропуск, готовность реального опроса не заявляется.
-
-Провайдер `/admins` Ивана подключается через `admins_provider(actor_id) -> list[dict]`
-с `{id, full_name}`. Изменение ролей в UI не предусмотрено. ListService и
-ReportService получают фабрику соединений в единой production-сборке.
-
-`tests/test_integration_booking.py` проверяет бронь, историю, отмену, очередь
-join/leave и явный оффер на временной SQLite без подмены бизнес-сервисов или портов.
-Временный файл нужен потому, что текущие репозитории открывают отдельные соединения:
-обычный `:memory:` дал бы им разные БД. Реальный опрос ожидает сервис Кирилла.
-
-Корпоративный запуск выбирает `run_corporate` и пишет `corporate adapter started`.
-Подключение polling/webhook, ожидание подтверждений и контракт HTTP-шлюза:
-[docs/CORPORATE_ADAPTER.md](docs/CORPORATE_ADAPTER.md). Нативные API платформы и
-живой корпоративный smoke этим контрактом не подтверждаются.
-Проверка в том же файле запускает main с настоящим CorporateAdapter и локальным
-HTTP-сервером; живой корпоративный стенд этим не проверяется.
-
-## Docker Compose
-
-Требуются Docker Engine с Compose v2 и заполненный `.env` рядом с `compose.yaml`.
-Compose передаёт его в окружение через `env_file: .env`; само Python-приложение `.env` не загружает.
-Для запуска без Docker переменные нужно экспортировать в оболочке.
+1. Всегда включайте в файл действующих администраторов, включая себя. Загрузили файл без себя — потеряли админку.
+2. Перед загрузкой сверьте текущий состав: кнопка `Админы` показывает администраторов, кнопка `Скачать CSV-шаблон` даёт только заголовки.
+3. Если доступ всё же потерян, восстановить может только человек с SSH:
 
 ```sh
-cp .env.example .env
-# Укажите реальный BOT_TOKEN и ADMIN_SEED_IDS в .env.
-docker compose build
-docker compose --profile demo run --rm seed_demo
-docker compose up -d
-docker compose logs --tail=50 bot
+cd /opt/project && venv/bin/python -c "
+import sqlite3; c=sqlite3.connect('data/time.db')
+c.execute('UPDATE users SET active=1'); c.commit(); print('ok')"
+systemctl restart tgbot
 ```
 
-- Контейнер работает от непривилегированного пользователя `bot` (uid `10001`), не `root`.
-- База, отчёты и архивы импорта сохраняются в именованном томе `bot_data`, в контейнере `DB_PATH=/app/data/bot.db`.
-- В build context (`.dockerignore`) исключены `.env`, `*.db`, `tests/`, `docs/`, секреты и локальные архивы.
-- Профиль `demo` (`seed_demo`) добавлять только в тестовое окружение; повторный запуск идемпотентен.
-- `docker compose down` сохраняет том `bot_data`; `docker compose down -v` удаляет том с данными.
-- *Примечание:* Compose v2 использует `compose.yaml` по умолчанию (рядом в репозитории сохраняется legacy `docker-compose.yml`). Фактическая сборка и запуск требуют проверки на машине с Docker.
+Деактивация не удаляет записи и слоты — только закрывает доступ к боту.
 
-## Деплой (VPS, Ubuntu)
+### Что происходит после импорта
 
-1. `apt update && apt install -y python3-venv git`
-2. `mkdir -p /opt/project/data`
-3. С локальной машины: `scp -r CU_care_bot/* root@IP:/opt/project/`
-4. `cd /opt/project && python3 -m venv venv && venv/bin/pip install -r requirements.txt`
-5. `/etc/tgbot.env`:
-   ```
-   BOT_TOKEN=...
-   DB_PATH=/opt/project/data/bot.db
-   ADMIN_SEED_IDS=...
-   TZ=Europe/Moscow
-   ```
-6. `DB_PATH=/opt/project/data/bot.db venv/bin/python -m scripts.seed_demo`
-7. `/etc/systemd/system/tgbot.service`:
-   ```ini
-   [Unit]
-   Description=CU Care Bot
-   After=network.target
+Бот по каждой строке обращается в Time, находит человека по `login`, записывает исходный Time ID и начинает видеть его сообщения без перезапуска: список для приёма сообщений читается из БД примерно раз в 20 секунд. Никаких правок конфигурации не требуется.
 
-   [Service]
-   WorkingDirectory=/opt/project
-   ExecStart=/opt/project/venv/bin/python app.py
-   EnvironmentFile=/etc/tgbot.env
-   Restart=always
-   RestartSec=5
+---
 
-   [Install]
-   WantedBy=multi-user.target
-   ```
-8. `systemctl daemon-reload && systemctl enable --now tgbot`
-9. `journalctl -u tgbot -f`
+## 3. Развёртывание на сервере с нуля
 
-**Важно:** `DB_PATH` — абсолютный путь. Относительный (`data/bot.db`) при systemd создаст БД не там.
+Требуется: Ubuntu 22.04 или 24.04, домен либо поддомен, указывающий на сервер, токен бота в Time, минимум 1 ГБ RAM (комфортно 2 ГБ).
 
-## Smoke-чеклист в Telegram
+### 3.1. Подготовка системы
 
-1. `/start` → меню.
-2. «Записаться» → «Пропустить» → фильтры → «Применить» → слоты из сида.
-3. Слот → «Без комментария» → «Вы записаны».
-4. «Мои записи» → запись видна.
-5. Очередь: студент A занял слот → студент B встал в очередь → A отменил → B получил оффер.
+```sh
+apt update && apt install -y python3-venv python3-pip curl git ufw
+ufw allow OpenSSH && ufw allow 80,443/tcp && ufw --force enable
 
-## Документы
-
-Задания, правила работы и контракты — в локальной `project_rules/` (не коммитится).
-`.env.example` — пример переменных окружения.
-
-## Резервное копирование SQLite
-
-Ручной запуск: `python -m scripts.backup_db`.
-
-По умолчанию источник — `DB_PATH`, каталог — `backups/`, хранится 7 последних копий.
-Параметры можно изменить через `BACKUP_DIR` и `BACKUP_KEEP`.
-
-Пример cron на сервере (ежедневно в 03:00):
-```cron
-0 3 * * * cd /opt/project && /opt/project/venv/bin/python -m scripts.backup_db >> /var/log/cubot_backup.log 2>&1
+# при 1 ГБ RAM — swap
+fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
 ```
 
-В Docker каталог `backups/` необходимо подключить как постоянный volume:
-```yaml
-volumes:
-  - ./data:/app/data
-  - ./backups:/app/backups
+### 3.2. Код
+
+```sh
+git clone <URL-репозитория> /opt/project
+cd /opt/project
+python3 -m venv venv
+venv/bin/pip install --upgrade pip
+venv/bin/pip install -r requirements.txt
+venv/bin/python -B run_tests.py
 ```
-Для восстановления остановите бота, сохраните текущую БД отдельно и замените файл `DB_PATH` проверенной резервной копией.
+
+Последняя команда должна завершиться словом `OK`.
+
+### 3.3. Данные бота в Time
+
+Запросите у администратора Time:
+
+1. Токен бота. Проверка:
+
+```sh
+curl -sS -H "Authorization: Bearer <ТОКЕН>" https://<адрес-Time>/api/v4/users/me
+```
+
+2. ID бота — поле `id` из ответа выше.
+
+Бот должен быть добавлен в команду, где будут работать пользователи.
+
+### 3.4. Публичный адрес для кнопок
+
+Кнопки в Time работают как HTTP-запрос на ваш сервер, поэтому нужен публичный адрес с валидным сертификатом. Вариант без покупки домена — `sslip.io`: имя вида `91-198-220-185.sslip.io` автоматически указывает на IP.
+
+```sh
+apt install -y debian-keyring debian-archive-keyring apt-transport-https
+curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key \
+  | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt \
+  > /etc/apt/sources.list.d/caddy-stable.list
+apt update && apt install -y caddy
+
+cat > /etc/caddy/Caddyfile <<'EOF'
+<ВАШ-ДОМЕН> {
+    handle /time/action {
+        reverse_proxy 127.0.0.1:8081
+    }
+    respond "CU Care bot" 200
+}
+EOF
+systemctl reload caddy
+```
+
+Проверка: до запуска бота ответ `502`, после запуска `400`.
+
+```sh
+curl -o /dev/null -w '%{http_code}\n' https://<ВАШ-ДОМЕН>/time/action
+```
+
+### 3.5. Конфигурация
+
+```sh
+cat > /etc/tgbot.env <<'EOF'
+MESSENGER=corporate
+CORP_PROTOCOL=time
+CORP_URL=https://<адрес-Time>
+CORP_TOKEN=<токен бота>
+CORP_UPDATE_MODE=ws
+CORP_WEBHOOK_TOKEN=<openssl rand -hex 32>
+TIME_ACTION_URL=https://<ВАШ-ДОМЕН>/time/action
+TIME_BOT_USER_ID=<ID бота>
+CORP_LISTEN_HOST=127.0.0.1
+CORP_LISTEN_PORT=8081
+DB_PATH=/opt/project/data/time.db
+TZ=Europe/Moscow
+CONFIRM_REQUIRED=0
+LOG_LEVEL=INFO
+EOF
+chmod 600 /etc/tgbot.env
+mkdir -p /opt/project/data
+```
+
+| Переменная | Назначение |
+|---|---|
+| `CORP_TOKEN` | токен бота в Time |
+| `CORP_WEBHOOK_TOKEN` | секрет, который Time передаёт при нажатии кнопки |
+| `TIME_ACTION_URL` | публичный адрес приёма нажатий, тот же путь, что в Caddy |
+| `TIME_BOT_USER_ID` | ID бота в Time |
+| `CONFIRM_REQUIRED=0` | подтверждение записи не требуется (рекомендуется) |
+| `TIME_POLL_USERS` | не нужна: список людей берётся из БД. Оставлена как аварийный режим — если задана, заменяет список из БД |
+
+### 3.6. Первый администратор
+
+Сразу после установки БД пуста, поэтому работать может только тот, кого вы добавите этой командой:
+
+```sh
+cd /opt/project
+set -a; . /etc/tgbot.env; set +a
+venv/bin/python -m scripts.bootstrap_admin <ваш-логин-в-Time> "<Ваше ФИО>"
+```
+
+Пример:
+
+```sh
+venv/bin/python -m scripts.bootstrap_admin p.adminov "Пётр Админов"
+```
+
+Команда создаёт пользователя с ролью `admin`, при необходимости создаёт схему БД и записывает Time ID. Повторный запуск безопасен — запись обновится.
+
+Роль можно указать третьим аргументом: `admin`, `specialist` или `student`.
+
+### 3.7. Служба
+
+```sh
+cat > /etc/systemd/system/tgbot.service <<'EOF'
+[Unit]
+Description=CU Care Bot (Time)
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/project
+ExecStart=/opt/project/venv/bin/python app.py
+EnvironmentFile=/etc/tgbot.env
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now tgbot
+sleep 12
+journalctl -u tgbot -n 20 --no-pager
+```
+
+Ожидается: `scheduler started`, `corporate adapter started`, `Time poll: N users configured (source=db)`, без `Traceback`.
+
+### 3.8. Первый вход и загрузка остальных
+
+1. Откройте чат с ботом в Time (поиск по имени бота) и отправьте `меню`. Если клиент пишет «Couldn't find the command /start» — нажмите «Click here to send as a message».
+2. Должно прийти админское меню.
+3. `Загрузить списки` → приложите CSV со всеми людьми, включая себя.
+4. Ожидайте ответ «добавлено N, обновлено M, ошибок 0».
+5. Через 20 секунд бот начнёт видеть новых людей, перезапуск не нужен.
+
+Проверка, что список подхватился:
+
+```sh
+journalctl -u tgbot --since "3 min ago" --no-pager | grep "Time poll"
+```
+
+Должна появиться строка `Time poll: refreshed -> N users`.
+
+### 3.9. Эксплуатация
+
+```sh
+systemctl status tgbot
+systemctl restart tgbot
+journalctl -u tgbot -f
+
+# проверка кнопочного эндпоинта, 400 означает что сервер жив
+curl -o /dev/null -w '%{http_code}\n' https://<ВАШ-ДОМЕН>/time/action
+
+# состояние БД
+cd /opt/project && venv/bin/python -c "
+import sqlite3; c=sqlite3.connect('data/time.db')
+print('users', c.execute('select count(*) from users where active=1').fetchone()[0])
+print('free slots', c.execute(\"select count(*) from slots where status='free'\").fetchone()[0])
+print('bookings', c.execute('select count(*) from bookings').fetchone()[0])"
+```
+
+Резервная копия — файл `data/time.db`. Копировать при остановленной службе либо вместе с файлами `-wal` и `-shm`, либо использовать `scripts/backup_db.py`.
+
+---
+
+## 4. Известные ограничения
+
+| Что | Подробности |
+|---|---|
+| Приём сообщений опросом | В части установок Time не присылает боту события о новых сообщениях. Бот опрашивает каналы раз в 2 секунды, поэтому задержка ответа до 2 секунд |
+| Кнопки и перезапуск | Кнопки привязаны к сессии процесса. После рестарта нажатие старой кнопки возвращает свежее меню, действие не выполняется |
+| `/start` | Бот не может регистрировать слэш-команды. Отправляйте `/start` через «Click here to send as a message» либо просто пишите `меню` |
+| Состояние диалога в памяти | Рестарт во время заполнения формы прерывает её |
+| Очередь | Встать в очередь и видеть позицию можно. Автоматическая выдача освободившегося места по кнопке не реализована |
+| Посещаемость | Статусы «пришёл» и «не пришёл» вручную не выставляются, отчёт посещаемости показывает 0 |
+| Импорт CSV | Полная замена списка: отсутствующих в файле деактивирует. Всегда включайте администраторов |
+| Один вуз, один процесс | Мультиарендность не поддерживается |
+
+---
+
+## 5. Разработка
+
+```sh
+python -B run_tests.py        # полный набор
+python -B run_tests.py -v     # подробно
+```
+
+Слои: `handlers` → `services` → репозитории SQLite; `messenger/` — транспорт. `core/` и `services/` не импортируют `messenger/`.
+
+Скрипты `scripts/seed_demo.py` и `scripts/seed_time_demo.py` — демонстрационные данные. Для эксплуатации не используются, оставлены как артефакт для локальных проверок.

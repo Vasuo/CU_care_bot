@@ -43,7 +43,8 @@ TEXT = {
     ),
     "upload": (
         "Отправьте полный список пользователей в CSV UTF-8 (до 10 МБ). "
-        "Столбцы: full_name,course,stream,role,messenger_id. "
+        "Столбцы: full_name,course,stream,role,messenger_id,login,specialist_type. "
+        "login — логин в Time (без @), бот сам подставит ID. "
         "Отсутствующие в списке пользователи будут деактивированы; "
         "включите в файл действующего администратора."
     ),

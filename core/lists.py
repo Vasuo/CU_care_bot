@@ -26,7 +26,9 @@ class Row:
     stream: str
     role: str
     messenger_id: str
-    line_no: int
+    time_user_id: str = ""
+    specialist_type: str = ""
+    line_no: int = 0
 
 @dataclass
 class ValidationReport:
@@ -90,6 +92,8 @@ class ListService:
                         stream=(raw.get("stream") or "").strip(),
                         role=(raw.get("role") or "").strip().lower(),
                         messenger_id=(raw.get("messenger_id") or "").strip(),
+                        time_user_id=(raw.get("time_user_id") or "").strip(),
+                        specialist_type=(raw.get("specialist_type") or "").strip().lower(),
                         line_no=line_no))
                 return rows
         except UnicodeDecodeError as exc:
@@ -151,10 +155,13 @@ class ListService:
                         row.course or None, row.stream or None, True, conn=conn)
                     added += 1
                 present_ids.add(uid)
+                if row.time_user_id:
+                    self.repo_users.set_time_user_id(uid, row.time_user_id, conn=conn)
                 if row.role == "specialist":
                     profile = self.repo_specialists.get_by_user_id(uid, conn=conn)
                     if not profile:
-                        self.repo_specialists.create(uid, "mentor", conn=conn)
+                        kind = row.specialist_type if row.specialist_type in {"mentor", "psychologist"} else "mentor"
+                        self.repo_specialists.create(uid, kind, conn=conn)
                 elif row.role == "admin":
                     conn.execute("INSERT OR IGNORE INTO admins(user_id) VALUES(?)", (uid,))
                 else:
